@@ -104,3 +104,30 @@ class TransactionSerializer(serializers.ModelSerializer):
     def get_payment_method(self, obj):
         payments = list(obj.payments.all())
         return payments[0].payment_method if payments else "N/A"
+
+
+class POSCheckoutItemSerializer(serializers.Serializer):
+    product_id = serializers.IntegerField(required=False)
+    product = serializers.IntegerField(required=False)
+    quantity = serializers.IntegerField(min_value=1)
+    unit_price = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=Decimal('0.00'))
+
+    def validate(self, attrs):
+        if attrs.get('product_id') is None and attrs.get('product') is None:
+            raise serializers.ValidationError("Each item must include 'product_id' or 'product'.")
+        return attrs
+
+
+class POSCheckoutSerializer(serializers.Serializer):
+    items = POSCheckoutItemSerializer(many=True)
+    discount_type = serializers.CharField(required=False, allow_blank=True, allow_null=True, default='')
+    discount_id_count = serializers.IntegerField(required=False, default=1, min_value=1)
+    payment_method = serializers.CharField(required=False, default='Cash')
+    reference_number = serializers.CharField(required=False, allow_blank=True, allow_null=True, default=None)
+    discount_amount = serializers.DecimalField(max_digits=10, decimal_places=2, required=False, allow_null=True)
+    total_amount = serializers.DecimalField(max_digits=12, decimal_places=2, required=False, allow_null=True)
+
+    def validate_items(self, value):
+        if not value:
+            raise serializers.ValidationError("No items provided for transaction.")
+        return value

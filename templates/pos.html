@@ -501,13 +501,22 @@
                         <option value="none">Standard Pricing (No Discount)</option>
                         <option value="pwd">Senior Citizen / PWD (20%)</option>
                     </select>
+                    <div id="discount-id-count-wrapper" class="mt-2 p-2 rounded border d-none" style="background-color: var(--sb-bg-app); border-color: var(--sb-border-subtle) !important;">
+                        <div class="d-flex align-items-center justify-content-between gap-2">
+                            <label for="discount-id-count" class="form-label text-title small fw-bold mb-0">No. of Valid Senior/PWD IDs</label>
+                            <input type="number" id="discount-id-count" class="form-control form-control-sm text-center fw-bold tabular-nums" value="1" min="1" max="50" step="1" style="width: 78px;" onkeydown="return !['e','E','+','-','.'].includes(event.key)" oninput="updateCartUI()" onchange="updateCartUI()">
+                        </div>
+                        <div id="discount-rule-hint" class="text-muted mt-1" style="font-size: 0.72rem; line-height: 1.3;">
+                            Applied to 1 drink &amp; 1 food/pastry/cake per ID.
+                        </div>
+                    </div>
                 </div>
                 <div class="d-flex justify-content-between small mb-1 text-muted">
                     <span>Subtotal</span>
                     <span id="bill-subtotal" class="tabular-nums fw-bold">₱0.00</span>
                 </div>
                 <div class="d-flex justify-content-between small mb-1 text-danger d-none" id="discount-row">
-                    <span>Discount (20%)</span>
+                    <span>Discount (20% <span id="discount-row-detail" class="text-muted fw-normal"></span>)</span>
                     <span id="bill-discount" class="tabular-nums fw-bold">-₱0.00</span>
                 </div>
                 <div class="d-flex justify-content-between small mb-2 mb-md-3 text-muted">
@@ -1182,6 +1191,79 @@
 
         renderCatalogCards(filtered);
     }
+    function isCartItemBeverage(item) {
+        if (item && typeof item.is_beverage === 'boolean') {
+            return item.is_beverage;
+        }
+        const prod = rawProducts.find(p => Number(p.product_ID) === Number(item.product_id));
+        const catName = item?.category_name || prod?.category_name || '';
+        return getDepartmentForCategory(catName) === 'beverages';
+    }
+
+    function computeCartBilling() {
+        const selEl = document.getElementById('discount-selector');
+        const isPwd = selEl ? selEl.value === 'pwd' : false;
+        const idInput = document.getElementById('discount-id-count');
+        let idCount = parseInt(idInput ? idInput.value : '1', 10);
+        if (isNaN(idCount) || idCount < 1) idCount = 1;
+
+        let subtotal = 0;
+        const bevUnits = [];
+        const foodUnits = [];
+
+        cart.forEach((item, idx) => {
+            const qty = Math.max(0, parseInt(item.quantity, 10) || 0);
+            const price = Number(item.price) || 0;
+            subtotal += price * qty;
+
+            const bucket = isCartItemBeverage(item) ? bevUnits : foodUnits;
+            for (let u = 0; u < qty; u++) {
+                bucket.push({ idx, price });
+            }
+        });
+        subtotal = Math.round(subtotal * 100) / 100;
+
+        const itemDiscountCounts = new Array(cart.length).fill(0);
+        let bevDiscountedCount = 0;
+        let foodDiscountedCount = 0;
+        let eligibleSubtotal = 0;
+
+        if (isPwd && subtotal > 0) {
+            bevUnits.sort((a, b) => b.price - a.price);
+            foodUnits.sort((a, b) => b.price - a.price);
+
+            const eligibleBev = bevUnits.slice(0, idCount);
+            const eligibleFood = foodUnits.slice(0, idCount);
+            bevDiscountedCount = eligibleBev.length;
+            foodDiscountedCount = eligibleFood.length;
+
+            eligibleBev.forEach(u => {
+                eligibleSubtotal += u.price;
+                itemDiscountCounts[u.idx] += 1;
+            });
+            eligibleFood.forEach(u => {
+                eligibleSubtotal += u.price;
+                itemDiscountCounts[u.idx] += 1;
+            });
+        }
+
+        const discountAmount = isPwd ? Math.min(subtotal, Math.round(eligibleSubtotal * 20) / 100) : 0;
+        const total = Math.max(0, Math.round((subtotal - discountAmount) * 100) / 100);
+        const vat = total - (total / 1.12);
+
+        return {
+            subtotal,
+            discountAmount,
+            total,
+            vat,
+            isPwd,
+            idCount,
+            bevDiscountedCount,
+            foodDiscountedCount,
+            itemDiscountCounts,
+        };
+    }
+
     function addToCart(id, name, price, maxStock) {
         const existing = cart.find(i => i.product_id === id);
         const currentQty = existing ? existing.quantity : 0;
@@ -1189,11 +1271,23 @@
         if (currentQty + 1 > maxStock) {
             return alert(`Cannot add more ${name}. Only ${maxStock} left in stock!`);
         }
+
+        const prod = rawProducts.find(p => Number(p.product_ID) === Number(id));
+        const categoryName = prod ? (prod.category_name || '') : '';
+        const isBeverage = getDepartmentForCategory(categoryName) === 'beverages';
         
         if (existing) { 
             existing.quantity += 1; 
         } else { 
-            cart.push({ product_id: id, name, price, quantity: 1, maxStock: maxStock }); 
+            cart.push({
+                product_id: id,
+                name,
+                price,
+                quantity: 1,
+                maxStock: maxStock,
+                category_name: categoryName,
+                is_beverage: isBeverage,
+            }); 
         }
         
         updateCartUI();
@@ -1211,21 +1305,41 @@
         }
     }
 
-    function clearCart() { cart = []; updateCartUI(); }
+    function clearCart() {
+        cart = [];
+        const selEl = document.getElementById('discount-selector');
+        if (selEl) selEl.value = 'none';
+        const idInput = document.getElementById('discount-id-count');
+        if (idInput) idInput.value = '1';
+        updateCartUI();
+    }
 
     function updateCartUI() {
+        const billing = computeCartBilling();
+        const idWrapper = document.getElementById('discount-id-count-wrapper');
+        if (idWrapper) {
+            idWrapper.classList.toggle('d-none', !billing.isPwd);
+        }
+        const idInput = document.getElementById('discount-id-count');
+        if (idInput && billing.isPwd && (!idInput.value || parseInt(idInput.value, 10) < 1)) {
+            idInput.value = '1';
+        }
+
         const list = document.getElementById('cart-list');
         list.innerHTML = cart.length === 0 ? '<p class="text-muted text-center mt-4">Cart is empty</p>' : '';
         
-        let subtotal = 0;
-        cart.forEach(item => {
+        cart.forEach((item, idx) => {
             const itemTotal = item.price * item.quantity;
-            subtotal += itemTotal;
+            const discUnits = billing.itemDiscountCounts[idx] || 0;
+            const discBadgeHtml = discUnits > 0
+                ? `<span class="badge bg-warning-subtle text-dark border border-warning-subtle ms-1" style="font-size: 0.66rem; padding: 2px 6px;">20% Off${item.quantity > 1 ? ` (${discUnits}/${item.quantity})` : ''}</span>`
+                : '';
+
             list.innerHTML += `
                 <div class="cart-item-row d-flex justify-content-between align-items-center mb-2">
                     <div style="flex: 1; min-width: 0;" class="pe-2">
                         <div class="fw-bold text-title lh-sm text-truncate">${item.name}</div>
-                        <small class="text-muted tabular-nums">₱${item.price.toFixed(2)} each</small>
+                        <small class="text-muted tabular-nums">₱${item.price.toFixed(2)} each</small>${discBadgeHtml}
                     </div>
                     <div class="d-flex align-items-center gap-2">
                         <button class="qty-btn" onclick="updateQty(${item.product_id}, -1)">-</button>
@@ -1236,17 +1350,28 @@
                 </div>`;
         });
 
-        const isPwd = document.getElementById('discount-selector').value === 'pwd';
-        const discount = isPwd ? subtotal * 0.20 : 0;
-        const total = subtotal - discount;
-        const vat = total - (total / 1.12);
+        const ruleHint = document.getElementById('discount-rule-hint');
+        if (ruleHint) {
+            if (billing.isPwd && cart.length > 0) {
+                ruleHint.innerText = `Applied to 1 drink & 1 pastry/meal per ID (${billing.bevDiscountedCount} drink, ${billing.foodDiscountedCount} food/pastry discounted).`;
+            } else {
+                ruleHint.innerText = 'Applied to 1 drink & 1 food/pastry/cake per ID (highest-priced eligible units).';
+            }
+        }
 
-        document.getElementById('bill-subtotal').innerText = `₱${subtotal.toFixed(2)}`;
-        document.getElementById('bill-discount').innerText = `-₱${discount.toFixed(2)}`;
-        document.getElementById('discount-row').classList.toggle('d-none', !isPwd);
-        document.getElementById('bill-vat').innerText = `₱${vat.toFixed(2)}`;
-        document.getElementById('bill-total').innerText = `₱${total.toFixed(2)}`;
-        document.getElementById('payment-amount-due').innerText = `₱${total.toFixed(2)}`;
+        const detailEl = document.getElementById('discount-row-detail');
+        if (detailEl) {
+            detailEl.innerText = billing.isPwd && (billing.bevDiscountedCount + billing.foodDiscountedCount) > 0
+                ? `· ${billing.bevDiscountedCount} drink, ${billing.foodDiscountedCount} food`
+                : '';
+        }
+
+        document.getElementById('bill-subtotal').innerText = `₱${billing.subtotal.toFixed(2)}`;
+        document.getElementById('bill-discount').innerText = `-₱${billing.discountAmount.toFixed(2)}`;
+        document.getElementById('discount-row').classList.toggle('d-none', !billing.isPwd);
+        document.getElementById('bill-vat').innerText = `₱${billing.vat.toFixed(2)}`;
+        document.getElementById('bill-total').innerText = `₱${billing.total.toFixed(2)}`;
+        document.getElementById('payment-amount-due').innerText = `₱${billing.total.toFixed(2)}`;
 
         // Sync Mobile Badges & Floating Cart Bar
         const totalItems = cart.reduce((sum, item) => sum + item.quantity, 0);
@@ -1257,7 +1382,7 @@
         if (floatCount) floatCount.innerText = `${totalItems} ${totalItems === 1 ? 'item' : 'items'}`;
         
         const floatTotal = document.getElementById('floating-cart-total');
-        if (floatTotal) floatTotal.innerText = `₱${total.toFixed(2)}`;
+        if (floatTotal) floatTotal.innerText = `₱${billing.total.toFixed(2)}`;
         
         const floatBar = document.getElementById('pos-floating-cart-bar');
         const productCol = document.getElementById('pos-product-col');
@@ -1268,11 +1393,8 @@
     }
 
     function setCashExact() {
-        const isPwd = document.getElementById('discount-selector').value === 'pwd';
-        const subtotal = cart.reduce((sum, item) => sum + (item.price * item.quantity), 0);
-        const discountAmount = isPwd ? subtotal * 0.20 : 0;
-        const total = subtotal - discountAmount;
-        document.getElementById('cash-tendered').value = total.toFixed(2);
+        const billing = computeCartBilling();
+        document.getElementById('cash-tendered').value = billing.total.toFixed(2);
         calculateChange();
     }
 
@@ -1294,37 +1416,31 @@
     }
 
     function calculateChange() {
-        const subtotal = cart.reduce((sum, item) => sum + (item.price * item.quantity), 0);
-        const discountAmount = document.getElementById('discount-selector').value === 'pwd' ? subtotal * 0.20 : 0;
-        const total = subtotal - discountAmount;
-        
+        const billing = computeCartBilling();
         const tendered = parseFloat(document.getElementById('cash-tendered').value) || 0;
-        cashChange = tendered - total;
+        cashChange = tendered - billing.total;
         
         const display = document.getElementById('cash-change-display');
         if (cashChange < 0) {
             display.innerText = "Insufficient Amount";
             display.classList.replace('text-success', 'text-danger');
         } else {
-            display.innerText = `Change: ${cashChange.toFixed(2)}`;
+            display.innerText = `Change: ₱${cashChange.toFixed(2)}`;
             display.classList.replace('text-danger', 'text-success');
         }
     }
 
     function calculateSplit() {
-        const subtotal = cart.reduce((sum, item) => sum + (item.price * item.quantity), 0);
-        const discountAmount = document.getElementById('discount-selector').value === 'pwd' ? subtotal * 0.20 : 0;
-        const total = subtotal - discountAmount;
-        
+        const billing = computeCartBilling();
         splitCash = parseFloat(document.getElementById('cash-portion').value) || 0;
-        splitEwallet = total - splitCash;
+        splitEwallet = billing.total - splitCash;
         
         const display = document.getElementById('ewallet-portion-display');
         if (splitEwallet < 0) {
             display.innerText = "Error: Cash exceeds total";
             display.classList.replace('text-primary', 'text-danger');
         } else {
-            display.innerText = `E-Wallet Portion: ${splitEwallet.toFixed(2)}`;
+            display.innerText = `E-Wallet Portion: ₱${splitEwallet.toFixed(2)}`;
             display.classList.replace('text-danger', 'text-primary');
         }
     }
@@ -1362,10 +1478,18 @@
     async function processCheckout() {
         if (cart.length === 0) return alert("Cart is empty!");
         
-        const isPwd = document.getElementById('discount-selector').value === 'pwd';
-        const subtotal = cart.reduce((sum, item) => sum + (item.price * item.quantity), 0);
-        const discountAmount = isPwd ? subtotal * 0.20 : 0;
-        const totalAmount = subtotal - discountAmount;
+        const billing = computeCartBilling();
+        const isPwd = billing.isPwd;
+        if (isPwd) {
+            const rawIdInput = document.getElementById('discount-id-count')?.value;
+            const parsedIdCount = parseInt(rawIdInput, 10);
+            if (isNaN(parsedIdCount) || parsedIdCount < 1) {
+                return alert("Please enter at least 1 valid Senior Citizen / PWD ID.");
+            }
+        }
+        const subtotal = billing.subtotal;
+        const discountAmount = billing.discountAmount;
+        const totalAmount = billing.total;
         
         // STRICT STRING for the Backend Database
         let finalPaymentMethod = currentPaymentMethod; 
@@ -1426,6 +1550,7 @@
                     total_amount: totalAmount,
                     discount_type: isPwd ? "Senior / PWD (20%)" : "",
                     discount_amount: discountAmount,
+                    discount_id_count: isPwd ? billing.idCount : 1,
                     payment_method: finalPaymentMethod,
                     reference_number: (currentPaymentMethod === 'E-Wallet' || currentPaymentMethod === 'Split Payment') ? refNumber : null,
                     items: cart.map(i => ({ product_id: i.product_id, quantity: i.quantity, unit_price: i.price }))
@@ -1437,13 +1562,19 @@
             if (response.ok) {
                 bootstrap.Modal.getOrCreateInstance(document.getElementById('paymentModal')).hide();
                 
-                // Pass the DETAILED string to the receipt UI
-                generateReceipt(data.transaction_ID, subtotal, discountAmount, totalAmount, receiptPaymentDetails);
+                const serverSubtotal = data.subtotal_amount !== undefined ? Number(data.subtotal_amount) : subtotal;
+                const serverDiscount = data.discount_amount !== undefined ? Number(data.discount_amount) : discountAmount;
+                const serverTotal = data.total_amount !== undefined ? Number(data.total_amount) : totalAmount;
+                const bevCnt = data.beverages_discounted !== undefined ? data.beverages_discounted : billing.bevDiscountedCount;
+                const foodCnt = data.food_discounted !== undefined ? data.food_discounted : billing.foodDiscountedCount;
+                const discNote = isPwd ? `Senior/PWD (${billing.idCount} ID: ${bevCnt} drink, ${foodCnt} food)` : '';
+
+                // Pass the DETAILED string & server totals to the receipt UI
+                generateReceipt(data.transaction_ID, serverSubtotal, serverDiscount, serverTotal, receiptPaymentDetails, billing.itemDiscountCounts, discNote);
                 new bootstrap.Modal(document.getElementById('receiptModal')).show();
                 
-                // Reset Cart & UI
-                cart = [];
-                updateCartUI();
+                // Reset Cart & Discount UI cleanly
+                clearCart();
                 
                 // Reset all payment inputs cleanly for the next customer
                 document.getElementById('cash-tendered').value = '';
@@ -1471,19 +1602,23 @@
     }
 
 
-    function generateReceipt(txnId, subtotal, discount, total, method) {
+    function generateReceipt(txnId, subtotal, discount, total, method, itemDiscountCounts = [], discountNote = '') {
         document.getElementById('receipt-txn').innerText = `TXN-${txnId}`;
         document.getElementById('receipt-date').innerText = new Date().toLocaleString();
         
         const itemsContainer = document.getElementById('receipt-items');
-        itemsContainer.innerHTML = cart.map(i => `
+        itemsContainer.innerHTML = cart.map((i, idx) => {
+            const dUnits = itemDiscountCounts[idx] || 0;
+            const dTag = dUnits > 0 ? ` <small class="text-danger">(-20% ×${dUnits})</small>` : '';
+            return `
             <div class="d-flex justify-content-between small text-muted">
-                <span>${i.quantity} x ${i.name}</span>
+                <span>${i.quantity} x ${i.name}${dTag}</span>
                 <span>₱${(i.price * i.quantity).toFixed(2)}</span>
-            </div>`).join('');
+            </div>`;
+        }).join('');
 
         document.getElementById('receipt-subtotal').innerText = `₱${subtotal.toFixed(2)}`;
-        document.getElementById('receipt-discount').innerText = discount > 0 ? `-₱${discount.toFixed(2)}` : '₱0.00';
+        document.getElementById('receipt-discount').innerText = discount > 0 ? `-₱${discount.toFixed(2)}${discountNote ? ` (${discountNote})` : ''}` : '₱0.00';
         document.getElementById('receipt-vat').innerText = `₱${(total - (total / 1.12)).toFixed(2)}`;
         document.getElementById('receipt-total').innerText = `₱${total.toFixed(2)}`;
         document.getElementById('receipt-payment-method').innerText = `Paid via: ${method}`;

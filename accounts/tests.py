@@ -206,3 +206,30 @@ class AdminPanelApiTests(TestCase):
         self.client.force_login(self.admin)
         res = self.client.get('/admin-panel/')
         self.assertEqual(res.status_code, 200)
+
+    def test_admin_archive_inclusive_end_date_and_validation(self):
+        """Ensure Archive preview/post includes records through 23:59:59 local time and rejects reversed ranges."""
+        from datetime import datetime
+        from decimal import Decimal
+        from django.utils import timezone
+        from pos.models import Transaction
+
+        tz = timezone.get_current_timezone()
+        target_dt = timezone.make_aware(datetime(2026, 11, 15, 23, 30, 0), tz)
+        txn = Transaction.objects.create(
+            branch=self.hub,
+            user=self.staff,
+            subtotal_amount=Decimal('250.00'),
+            total_amount=Decimal('250.00'),
+            transaction_status='Completed',
+        )
+        Transaction.objects.filter(pk=txn.pk).update(transaction_date=target_dt)
+
+        self.client.force_authenticate(user=self.owner)
+        res_same_day = self.client.get('/api/accounts/admin/archives/?mode=preview&archive_type=TRANSACTIONS&from_date=2026-11-15&to_date=2026-11-15')
+        self.assertEqual(res_same_day.status_code, 200)
+        self.assertEqual(res_same_day.data['preview_count'], 1)
+
+        res_reversed = self.client.get('/api/accounts/admin/archives/?mode=preview&archive_type=TRANSACTIONS&from_date=2026-11-20&to_date=2026-11-15')
+        self.assertEqual(res_reversed.status_code, 400)
+        self.assertIn('From date cannot be later than To date', res_reversed.data.get('error', ''))

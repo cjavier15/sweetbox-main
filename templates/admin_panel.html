@@ -456,11 +456,11 @@
                             <div class="row g-3 mb-3">
                                 <div class="col-12 col-sm-6">
                                     <label class="form-label small fw-semibold text-muted">From Date (Inclusive)</label>
-                                    <input type="date" class="form-control" id="arc-from-date" onchange="previewArchiveCount()">
+                                    <input type="date" class="form-control" id="arc-from-date" onchange="onArchiveDateChange()" oninput="onArchiveDateChange()">
                                 </div>
                                 <div class="col-12 col-sm-6">
                                     <label class="form-label small fw-semibold text-muted">To Date (Inclusive)</label>
-                                    <input type="date" class="form-control" id="arc-to-date" onchange="previewArchiveCount()">
+                                    <input type="date" class="form-control" id="arc-to-date" onchange="onArchiveDateChange()" oninput="onArchiveDateChange()">
                                 </div>
                             </div>
 
@@ -1233,6 +1233,47 @@
         previewArchiveCount();
     }
 
+    function formatLocalIsoDate(dateObj = new Date()) {
+        const y = dateObj.getFullYear();
+        const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+        const d = String(dateObj.getDate()).padStart(2, '0');
+        return `${y}-${m}-${d}`;
+    }
+
+    function normalizeDateVal(val) {
+        if (!val) return '';
+        const match = String(val).trim().match(/^(\d{4}-\d{2}-\d{2})/);
+        return match ? match[1] : '';
+    }
+
+    function syncArchiveDateConstraints() {
+        const fromEl = document.getElementById('arc-from-date');
+        const toEl = document.getElementById('arc-to-date');
+        if (!fromEl || !toEl) return { fromDate: '', toDate: '' };
+
+        const fromDate = normalizeDateVal(fromEl.value);
+        const toDate = normalizeDateVal(toEl.value);
+
+        if (fromDate) toEl.min = fromDate;
+        else toEl.removeAttribute('min');
+
+        if (toDate) fromEl.max = toDate;
+        else fromEl.removeAttribute('max');
+
+        return { fromDate, toDate };
+    }
+
+    function onArchiveDateChange() {
+        const { fromDate, toDate } = syncArchiveDateConstraints();
+        if (fromDate && toDate && fromDate > toDate) {
+            alert("From date cannot be later than To date.");
+            const previewEl = document.getElementById('preview-record-count');
+            if (previewEl) previewEl.innerText = '0';
+            return;
+        }
+        previewArchiveCount();
+    }
+
     // Select Archive Type
     function selectArchiveType(type) {
         activeArchiveType = type;
@@ -1245,9 +1286,13 @@
 
     // Preview Matching Archive Count
     async function previewArchiveCount() {
-        const fromDate = document.getElementById('arc-from-date')?.value || '';
-        const toDate = document.getElementById('arc-to-date')?.value || '';
+        const { fromDate, toDate } = syncArchiveDateConstraints();
         const previewEl = document.getElementById('preview-record-count');
+
+        if (fromDate && toDate && fromDate > toDate) {
+            if (previewEl) previewEl.innerText = '0';
+            return;
+        }
 
         try {
             const url = new URL('/api/accounts/admin/archives/', window.location.origin);
@@ -1257,7 +1302,12 @@
             if (toDate) url.searchParams.append('to_date', toDate);
 
             const res = await fetch(url, { headers: getAuthHeaders() });
-            if (!res.ok) return;
+            if (!res.ok) {
+                const errData = await res.json().catch(() => ({}));
+                if (errData.error) alert(errData.error);
+                if (previewEl) previewEl.innerText = '0';
+                return;
+            }
             const data = await res.json();
             if (previewEl) previewEl.innerText = data.preview_count || 0;
         } catch (err) {
@@ -1267,10 +1317,14 @@
 
     // Execute Archival
     async function executeArchival() {
-        const fromDate = document.getElementById('arc-from-date')?.value || '';
-        const toDate = document.getElementById('arc-to-date')?.value || '';
+        const { fromDate, toDate } = syncArchiveDateConstraints();
         const keepActive = document.getElementById('arc-keep-active')?.checked || false;
         const count = parseInt(document.getElementById('preview-record-count')?.innerText || '0', 10);
+
+        if (fromDate && toDate && fromDate > toDate) {
+            alert("From date cannot be later than To date.");
+            return;
+        }
 
         if (count === 0) {
             alert("No matching records found to archive.");
@@ -1312,10 +1366,18 @@
     // Export Archive CSV
     function exportArchiveCsv() {
         const token = localStorage.getItem('access_token');
-        const url = `/api/accounts/admin/archives/?mode=export`;
+        const { fromDate, toDate } = syncArchiveDateConstraints();
+        if (fromDate && toDate && fromDate > toDate) {
+            alert("From date cannot be later than To date.");
+            return;
+        }
+        const url = new URL('/api/accounts/admin/archives/', window.location.origin);
+        url.searchParams.append('mode', 'export');
+        if (fromDate) url.searchParams.append('from_date', fromDate);
+        if (toDate) url.searchParams.append('to_date', toDate);
         
         // Fetch via blob to include Authorization header
-        fetch(url, {
+        fetch(url.toString(), {
             headers: { 'Authorization': `Bearer ${token}` }
         })
         .then(res => {
@@ -1325,7 +1387,7 @@
         .then(blob => {
             const a = document.createElement('a');
             a.href = window.URL.createObjectURL(blob);
-            a.download = `SweetBox_Archive_Export_${new Date().toISOString().slice(0, 10)}.csv`;
+            a.download = `SweetBox_Archive_Export_${formatLocalIsoDate()}.csv`;
             document.body.appendChild(a);
             a.click();
             document.body.removeChild(a);
@@ -1408,6 +1470,9 @@
         document.querySelectorAll('#adminTabs button[data-bs-toggle="pill"]').forEach(btn => {
             btn.addEventListener('shown.bs.tab', (e) => {
                 const target = e.target.getAttribute('data-bs-target');
+                if (target === '#tab-archive') {
+                    previewArchiveCount();
+                }
                 if (target && history.replaceState) {
                     history.replaceState(null, null, target);
                     document.querySelectorAll('#sidebar-links a').forEach(a => {

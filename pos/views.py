@@ -1,5 +1,7 @@
 import re
+from datetime import datetime, time
 from decimal import Decimal
+from django.utils import timezone
 from rest_framework import generics, status
 from rest_framework.views import APIView
 from rest_framework.response import Response
@@ -8,7 +10,7 @@ from django.db import transaction as db_transaction
 from inventory.models import ProductStock, IngredientStock, StockAdjustment
 from accounts.models import AuditLog
 from .models import Product, Transaction, PaymentRecord, TransactionItem
-from .serializers import ProductSerializer, TransactionSerializer
+from .serializers import ProductSerializer, TransactionSerializer, POSCheckoutSerializer
 from .services import (
     is_cake_or_pastry_prod,
     is_hub_branch,
@@ -60,11 +62,37 @@ class TransactionListView(generics.ListAPIView):
         user = self.request.user
         if user.role != 'Staff' and not user.is_superuser:
             return Transaction.objects.none()
-            
-        return Transaction.objects.filter(
+
+        qs = Transaction.objects.filter(
             branch=user.branch, 
             transaction_status='Completed'
-        ).prefetch_related('items__product', 'payments').order_by('-transaction_date')[:100]
+        )
+        tz = timezone.get_current_timezone()
+        from_date = getattr(self, '_parsed_from_date', None)
+        to_date = getattr(self, '_parsed_to_date', None)
+        if from_date:
+            qs = qs.filter(transaction_date__gte=timezone.make_aware(datetime.combine(from_date, time.min), tz))
+        if to_date:
+            qs = qs.filter(transaction_date__lte=timezone.make_aware(datetime.combine(to_date, time.max), tz))
+
+        return qs.prefetch_related('items__product', 'payments').order_by('-transaction_date')[:100]
+
+    def list(self, request, *args, **kwargs):
+        from_str = (request.query_params.get('from_date') or '').strip()
+        to_str = (request.query_params.get('to_date') or '').strip()
+        self._parsed_from_date = None
+        self._parsed_to_date = None
+        try:
+            if from_str and from_str.lower() not in ('null', 'none', 'n/a'):
+                self._parsed_from_date = datetime.strptime(from_str[:10], '%Y-%m-%d').date()
+            if to_str and to_str.lower() not in ('null', 'none', 'n/a'):
+                self._parsed_to_date = datetime.strptime(to_str[:10], '%Y-%m-%d').date()
+        except ValueError:
+            return Response({"error": "Invalid date format. Use YYYY-MM-DD."}, status=status.HTTP_400_BAD_REQUEST)
+
+        if self._parsed_from_date and self._parsed_to_date and self._parsed_from_date > self._parsed_to_date:
+            return Response({"error": "From date cannot be later than To date."}, status=status.HTTP_400_BAD_REQUEST)
+        return super().list(request, *args, **kwargs)
 
 class TransactionCreateView(APIView):
     permission_classes = [IsAuthenticated]
@@ -87,23 +115,24 @@ class TransactionCreateView(APIView):
             
         data = request.data
         try:
-            items_data = data.get('items', [])
-            if not items_data:
+            raw_items = data.get('items', [])
+            if not raw_items:
                 return Response({"error": "No items provided for transaction."}, status=status.HTTP_400_BAD_REQUEST)
 
-            # Calculate accurate subtotal from line items
-            calculated_subtotal = Decimal('0.00')
-            for item in items_data:
-                qty = int(item['quantity'])
-                price = Decimal(str(item['unit_price']))
-                calculated_subtotal += (price * qty)
+            serializer = POSCheckoutSerializer(data=data)
+            if not serializer.is_valid():
+                first_err = next(iter(serializer.errors.values()))
+                err_msg = str(first_err[0]) if isinstance(first_err, list) else str(first_err)
+                return Response({"error": err_msg}, status=status.HTTP_400_BAD_REQUEST)
 
-            discount_amount = Decimal(str(data.get('discount_amount', '0.00')))
-            total_amount = Decimal(str(data['total_amount'])) if 'total_amount' in data else (calculated_subtotal - discount_amount)
+            vdata = serializer.validated_data
+            items_data = vdata['items']
+            discount_type = vdata.get('discount_type') or ''
+            discount_id_count = vdata.get('discount_id_count', 1)
 
             # --- E-Wallet Reference Number Validation ---
-            payment_method = data.get('payment_method', 'Cash')
-            reference_number = str(data.get('reference_number', '') or '').strip()
+            payment_method = vdata.get('payment_method', 'Cash')
+            reference_number = str(vdata.get('reference_number') or '').strip()
 
             if payment_method in ('E-Wallet', 'Split Payment'):
                 if not reference_number:
@@ -122,14 +151,22 @@ class TransactionCreateView(APIView):
                 user=user,
                 items_data=items_data,
                 payment_data={'payment_method': payment_method, 'reference_number': reference_number},
-                subtotal=calculated_subtotal,
-                discount_type=data.get('discount_type', ''),
-                discount_amount=discount_amount,
-                total=total_amount
+                discount_type=discount_type,
+                discount_id_count=discount_id_count,
             )
+            breakdown = getattr(txn, '_discount_breakdown', {})
 
             return Response(
-                {"message": "Transaction successful. Inventory deducted.", "transaction_ID": txn.transaction_ID}, 
+                {
+                    "message": "Transaction successful. Inventory deducted.",
+                    "transaction_ID": txn.transaction_ID,
+                    "subtotal_amount": float(txn.subtotal_amount),
+                    "discount_amount": float(txn.discount_amount),
+                    "total_amount": float(txn.total_amount),
+                    "discount_id_count": breakdown.get('discount_id_count', 0),
+                    "beverages_discounted": breakdown.get('beverages_discounted', 0),
+                    "food_discounted": breakdown.get('food_discounted', 0),
+                }, 
                 status=status.HTTP_201_CREATED
             )
         except Exception as e:

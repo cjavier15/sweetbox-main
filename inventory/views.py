@@ -7,7 +7,7 @@ from rest_framework import status
 from django.db import transaction as db_transaction
 from django.db.models import ProtectedError, Q
 from django.utils import timezone
-from datetime import timedelta
+from datetime import datetime, time, timedelta
 from analytics.models import PrescriptiveOutput
 from analytics.services import ensure_hub_balanced_prescriptions
 from .models import (
@@ -17,6 +17,69 @@ from .models import (
 from pos.models import Product, ProductCategory
 from accounts.models import Branch, AuditLog, User
 from pos.services import convert_to_ingredient_unit
+
+EXPIRING_SOON_DAYS = 7
+
+
+def _to_local_date(val):
+    """Safely convert a DateTimeField/DateField/str value into a local Asia/Manila date."""
+    if not val:
+        return None
+    if isinstance(val, datetime):
+        if timezone.is_aware(val):
+            return timezone.localtime(val).date()
+        return val.date()
+    if hasattr(val, 'year') and hasattr(val, 'month') and hasattr(val, 'day'):
+        return val
+    try:
+        return datetime.strptime(str(val).strip()[:10], '%Y-%m-%d').date()
+    except (ValueError, TypeError):
+        return None
+
+
+def _compute_expiry_metadata(stock, qty, today=None, expiring_days=EXPIRING_SOON_DAYS):
+    """
+    Unified backend expiry classification:
+    - Ignores depleted items (qty <= 0) or items without expiry_date.
+    - Expired: qty > 0 and expiry_date < today
+    - Expiring Soon: qty > 0 and 0 <= days_until_expiry <= EXPIRING_SOON_DAYS
+    """
+    if today is None:
+        today = timezone.localdate()
+
+    exp_date = _to_local_date(getattr(stock, 'expiry_date', None))
+    raw_expiry = exp_date.strftime('%Y-%m-%d') if exp_date else ""
+    expiry_display = raw_expiry if raw_expiry else "N/A"
+    days_until_expiry = (exp_date - today).days if exp_date is not None else None
+
+    if exp_date is None or float(qty) <= 0.0:
+        return {
+            "raw_expiry": raw_expiry,
+            "expiry": expiry_display,
+            "days_until_expiry": days_until_expiry,
+            "is_expired": False,
+            "is_expiring_soon": False,
+            "expiry_status": "None",
+        }
+
+    is_expired = days_until_expiry < 0
+    is_expiring_soon = 0 <= days_until_expiry <= expiring_days
+    if is_expired:
+        expiry_status = "Expired"
+    elif is_expiring_soon:
+        expiry_status = "Expiring Soon"
+    else:
+        expiry_status = "Fresh"
+
+    return {
+        "raw_expiry": raw_expiry,
+        "expiry": expiry_display,
+        "days_until_expiry": days_until_expiry,
+        "is_expired": is_expired,
+        "is_expiring_soon": is_expiring_soon,
+        "expiry_status": expiry_status,
+    }
+
 
 def _classify_prescriptive_output(p):
     """
@@ -84,8 +147,7 @@ class LiveStockView(APIView):
             
         inventory_data, restock_queue, product_watch_data = [], [], []
         kpis = {'in_stock': 0, 'low_stock': 0, 'critical': 0, 'expiring': 0}
-        seven_days = timezone.now() + timedelta(days=7)
-        thirty_days = timezone.now() + timedelta(days=30)
+        local_today = timezone.localdate()
 
         # Pre-fetch ConstraintParameters into fast O(1) lookup maps
         ing_constraint_map = {}
@@ -100,7 +162,7 @@ class LiveStockView(APIView):
         for stock in stocks:
             qty, threshold, unit, cost = float(stock.quantity_available), float(stock.reorder_threshold), stock.ingredient.measurement_unit, float(stock.ingredient.cost_per_unit)
             
-            # Mutually exclusive priority status classification
+            # Stock-level classification (independent of expiry window so low-stock status is never masked)
             if qty <= 0.0:
                 status_flag = "Out of Stock"
                 kpis['critical'] += 1
@@ -110,17 +172,16 @@ class LiveStockView(APIView):
             elif qty <= threshold:
                 status_flag = "Low Stock"
                 kpis['low_stock'] += 1
-            elif stock.expiry_date and stock.expiry_date <= seven_days:
-                status_flag = "Expiring Soon"
-                kpis['expiring'] += 1
             else:
                 status_flag = "In Stock"
                 kpis['in_stock'] += 1
 
+            exp_meta = _compute_expiry_metadata(stock, qty, today=local_today)
+            if exp_meta['is_expiring_soon']:
+                kpis['expiring'] += 1
+
             ing_category = stock.ingredient.get_category_name()
-            raw_expiry_str = stock.expiry_date.strftime('%Y-%m-%d') if stock.expiry_date else ""
             is_crit_or_oos = status_flag in ["Critical", "Out of Stock"]
-            is_exp_soon = (status_flag == "Expiring Soon") or bool(stock.expiry_date and stock.expiry_date <= seven_days)
             cp = ing_constraint_map.get((stock.branch_id, stock.ingredient_id))
             
             inventory_data.append({
@@ -133,11 +194,14 @@ class LiveStockView(APIView):
                 "reorder_threshold": threshold,
                 "branch": stock.branch.name, "branch_id": stock.branch.branch_ID,
                 "batch_number": stock.batch_number or "",
-                "raw_expiry": raw_expiry_str,
-                "expiry": raw_expiry_str if raw_expiry_str else "N/A", 
+                "raw_expiry": exp_meta["raw_expiry"],
+                "expiry": exp_meta["expiry"], 
                 "status": status_flag,
                 "is_critical_or_oos": is_crit_or_oos,
-                "is_expiring_soon": is_exp_soon,
+                "expiry_status": exp_meta["expiry_status"],
+                "days_until_expiry": exp_meta["days_until_expiry"],
+                "is_expiring_soon": exp_meta["is_expiring_soon"],
+                "is_expired": exp_meta["is_expired"],
                 "constraint_id": cp.constraint_ID if cp else None,
                 "lead_time_days": int(cp.lead_time_days) if cp else 2,
                 "min_order_quantity": float(cp.min_order_quantity) if cp else 5.0,
@@ -150,6 +214,7 @@ class LiveStockView(APIView):
         pw_in_stock = 0
         pw_low_stock = 0
         pw_critical = 0
+        pw_expiring = 0
         pw_total_units = Decimal('0.00')
 
         # In-memory map of ingredient stocks: (branch_id, ingredient_id) -> stock
@@ -217,10 +282,12 @@ class LiveStockView(APIView):
                 if is_satellite_branch and len(inventory_data) == 0:
                     kpis['in_stock'] += 1
 
-            if is_satellite_branch and len(inventory_data) == 0 and p_stock.expiry_date and p_stock.expiry_date <= seven_days:
-                kpis['expiring'] += 1
+            prod_exp_meta = _compute_expiry_metadata(p_stock, qty, today=local_today)
+            if prod_exp_meta["is_expiring_soon"]:
+                pw_expiring += 1
+                if is_satellite_branch and len(inventory_data) == 0:
+                    kpis['expiring'] += 1
 
-            raw_prod_expiry = p_stock.expiry_date.strftime('%Y-%m-%d') if p_stock.expiry_date else ""
             is_crit_or_oos = status_flag in ["Critical", "Out of Stock"]
             cp = prod_constraint_map.get((p_stock.branch_id, p_stock.product_id))
             product_watch_data.append({
@@ -236,10 +303,14 @@ class LiveStockView(APIView):
                 "branch": p_stock.branch.name,
                 "branch_id": p_stock.branch.branch_ID,
                 "batch_number": p_stock.batch_number or "",
-                "raw_expiry": raw_prod_expiry,
-                "expiry": raw_prod_expiry if raw_prod_expiry else "N/A",
+                "raw_expiry": prod_exp_meta["raw_expiry"],
+                "expiry": prod_exp_meta["expiry"],
                 "status": status_flag,
                 "is_critical_or_oos": is_crit_or_oos,
+                "expiry_status": prod_exp_meta["expiry_status"],
+                "days_until_expiry": prod_exp_meta["days_until_expiry"],
+                "is_expiring_soon": prod_exp_meta["is_expiring_soon"],
+                "is_expired": prod_exp_meta["is_expired"],
                 "is_made_to_order": not is_cp,
                 "product_type": "Made-to-Order" if not is_cp else "Pre-Made",
                 "constraint_id": cp.constraint_ID if cp else None,
@@ -257,6 +328,7 @@ class LiveStockView(APIView):
             "in_stock": pw_in_stock,
             "low_stock": pw_low_stock,
             "critical": pw_critical,
+            "expiring": pw_expiring,
             "total_units": int(pw_total_units)
         }
 
@@ -264,6 +336,7 @@ class LiveStockView(APIView):
             kpis['in_stock'] = pw_in_stock
             kpis['low_stock'] = pw_low_stock
             kpis['critical'] = pw_critical
+            kpis['expiring'] = pw_expiring
             kpis['total_units'] = int(pw_total_units)
 
         # 3. BOM Data
@@ -1424,11 +1497,18 @@ class ManualStockAdjustmentView(APIView):
             # 6. Batch # and Expiry Date
             if batch_number is not None:
                 stock.batch_number = str(batch_number).strip()
-            if expiry_date is not None:
-                if str(expiry_date).strip() == '':
+            if 'expiry_date' in data:
+                if expiry_date is None or str(expiry_date).strip().lower() in ('', 'null', 'none', 'n/a'):
                     stock.expiry_date = None
                 else:
-                    stock.expiry_date = expiry_date
+                    try:
+                        parsed_exp = datetime.strptime(str(expiry_date).strip()[:10], '%Y-%m-%d').date()
+                    except (ValueError, TypeError):
+                        return Response({"error": "Invalid expiry date format. Use YYYY-MM-DD."}, status=status.HTTP_400_BAD_REQUEST)
+                    stock.expiry_date = timezone.make_aware(
+                        datetime.combine(parsed_exp, time(23, 59, 59)),
+                        timezone.get_current_timezone()
+                    )
 
             # Save base item attributes
             target_item.save()

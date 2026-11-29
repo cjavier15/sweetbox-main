@@ -2,7 +2,9 @@ import csv
 import json
 import jwt
 import random
+from datetime import datetime, time
 from django.conf import settings
+from django.db import transaction as db_transaction
 from django.utils import timezone
 from django.contrib.auth import authenticate, login as django_login
 from django.contrib.auth.mixins import LoginRequiredMixin
@@ -36,6 +38,41 @@ def _is_admin_or_owner(user):
         return True
     role = getattr(user, 'role', '')
     return role in ['Admin', 'System Administrator', 'Business Owner']
+
+
+def _parse_archive_date_range(from_raw, to_raw):
+    """
+    Parse optional YYYY-MM-DD bounds into timezone-aware (Asia/Manila) inclusive datetimes.
+    Returns (start_dt, end_dt). Raises ValueError on malformed format or reversed range.
+    """
+    def _clean(val):
+        if val is None:
+            return None
+        s = str(val).strip()
+        if not s or s.lower() in ('null', 'none', 'n/a', 'undefined'):
+            return None
+        return datetime.strptime(s[:10], '%Y-%m-%d').date()
+
+    try:
+        from_d = _clean(from_raw)
+        to_d = _clean(to_raw)
+    except (ValueError, TypeError):
+        raise ValueError("Invalid date format. Please use YYYY-MM-DD.")
+
+    if from_d and to_d and from_d > to_d:
+        raise ValueError("From date cannot be later than To date.")
+
+    tz = timezone.get_current_timezone()
+    start_dt = timezone.make_aware(datetime.combine(from_d, time.min), tz) if from_d else None
+    end_dt = timezone.make_aware(datetime.combine(to_d, time.max), tz) if to_d else None
+    return start_dt, end_dt
+
+
+def _format_local_dt(dt_val, fmt):
+    if not dt_val:
+        return ""
+    local_dt = timezone.localtime(dt_val) if timezone.is_aware(dt_val) else dt_val
+    return local_dt.strftime(fmt)
 
 
 class LoginInitiateView(APIView):
@@ -151,7 +188,7 @@ class AdminPanelDataView(APIView):
                 "branch_id": u.branch_id,
                 "branch_name": u.branch.name if u.branch else "All Branches (HQ)",
                 "is_active": u.is_active,
-                "create_date": u.create_date.strftime("%Y-%m-%d") if u.create_date else ""
+                "create_date": _format_local_dt(u.create_date, "%Y-%m-%d")
             }
             for u in users
         ]
@@ -199,7 +236,7 @@ class AdminPanelDataView(APIView):
                 "archive_ID": arc.archive_ID,
                 "module_table": arc.module_table,
                 "record_ID": arc.record_ID,
-                "archived_time": arc.archived_time.strftime("%Y-%m-%d %I:%M %p") if arc.archived_time else "",
+                "archived_time": _format_local_dt(arc.archived_time, "%Y-%m-%d %I:%M %p"),
                 "archived_data": arc.archived_data[:250] if arc.archived_data else ""
             }
             for arc in recent_archives_qs
@@ -233,7 +270,7 @@ class AdminPanelDataView(APIView):
                 "action": log.action,
                 "module": log.module,
                 "details": log.details,
-                "timestamp": log.action_time.strftime('%Y-%m-%d %I:%M %p') if log.action_time else "",
+                "timestamp": _format_local_dt(log.action_time, '%Y-%m-%d %I:%M %p'),
                 "badge_type": get_badge_type(log.action)
             }
             for log in audit_logs_qs
@@ -476,18 +513,30 @@ class AdminArchiveManageView(APIView):
             return Response({"error": "Unauthorized access."}, status=status.HTTP_403_FORBIDDEN)
 
         mode = request.query_params.get('mode', 'preview')
+        from_date = request.query_params.get('from_date')
+        to_date = request.query_params.get('to_date')
+
+        try:
+            start_dt, end_dt = _parse_archive_date_range(from_date, to_date)
+        except ValueError as err:
+            return Response({"error": str(err)}, status=status.HTTP_400_BAD_REQUEST)
 
         if mode == 'export':
             response = HttpResponse(content_type='text/csv')
             response['Content-Disposition'] = 'attachment; filename="SweetBox_Archive_Export.csv"'
             writer = csv.writer(response)
             writer.writerow(['Archive ID', 'Module / Table', 'Record ID', 'Archived Time', 'Archived Data (JSON)'])
-            for arc in ArchiveStorage.objects.order_by('-archived_time'):
+            arc_qs = ArchiveStorage.objects.order_by('-archived_time')
+            if start_dt:
+                arc_qs = arc_qs.filter(archived_time__gte=start_dt)
+            if end_dt:
+                arc_qs = arc_qs.filter(archived_time__lte=end_dt)
+            for arc in arc_qs:
                 writer.writerow([
                     arc.archive_ID,
                     arc.module_table,
                     arc.record_ID,
-                    arc.archived_time.strftime('%Y-%m-%d %H:%M:%S') if arc.archived_time else '',
+                    _format_local_dt(arc.archived_time, '%Y-%m-%d %H:%M:%S'),
                     arc.archived_data
                 ])
             log_audit(request.user, "Exported Archive", "System Admin", "Exported historical archive storage data to CSV.")
@@ -495,44 +544,43 @@ class AdminArchiveManageView(APIView):
 
         # Preview mode
         archive_type = request.query_params.get('archive_type', 'TRANSACTIONS')
-        from_date = request.query_params.get('from_date')
-        to_date = request.query_params.get('to_date')
 
         count = 0
         if archive_type == 'TRANSACTIONS':
             qs = Transaction.objects.all()
-            if from_date:
-                qs = qs.filter(transaction_date__date__gte=from_date)
-            if to_date:
-                qs = qs.filter(transaction_date__date__lte=to_date)
+            if start_dt:
+                qs = qs.filter(transaction_date__gte=start_dt)
+            if end_dt:
+                qs = qs.filter(transaction_date__lte=end_dt)
             count = qs.count()
 
         elif archive_type == 'STOCK_ADJUSTMENTS':
             qs = StockAdjustment.objects.all()
-            if from_date:
-                qs = qs.filter(latest_update__date__gte=from_date)
-            if to_date:
-                qs = qs.filter(latest_update__date__lte=to_date)
+            if start_dt:
+                qs = qs.filter(latest_update__gte=start_dt)
+            if end_dt:
+                qs = qs.filter(latest_update__lte=end_dt)
             count = qs.count()
 
         elif archive_type == 'AUDIT_LOGS':
             qs = AuditLog.objects.exclude(module='System Admin')
-            if from_date:
-                qs = qs.filter(action_time__date__gte=from_date)
-            if to_date:
-                qs = qs.filter(action_time__date__lte=to_date)
+            if start_dt:
+                qs = qs.filter(action_time__gte=start_dt)
+            if end_dt:
+                qs = qs.filter(action_time__lte=end_dt)
             count = qs.count()
 
         elif archive_type == 'USERS':
             qs = User.objects.filter(is_active=False)
-            if from_date:
-                qs = qs.filter(create_date__date__gte=from_date)
-            if to_date:
-                qs = qs.filter(create_date__date__lte=to_date)
+            if start_dt:
+                qs = qs.filter(create_date__gte=start_dt)
+            if end_dt:
+                qs = qs.filter(create_date__lte=end_dt)
             count = qs.count()
 
         return Response({"preview_count": count}, status=status.HTTP_200_OK)
 
+    @db_transaction.atomic
     def post(self, request):
         if not _is_admin_or_owner(request.user):
             return Response({"error": "Unauthorized access."}, status=status.HTTP_403_FORBIDDEN)
@@ -540,16 +588,21 @@ class AdminArchiveManageView(APIView):
         archive_type = request.data.get('archive_type', 'TRANSACTIONS')
         from_date = request.data.get('from_date')
         to_date = request.data.get('to_date')
-        keep_active = request.data.get('keep_active', False)
+        keep_active = bool(request.data.get('keep_active', False))
+
+        try:
+            start_dt, end_dt = _parse_archive_date_range(from_date, to_date)
+        except ValueError as err:
+            return Response({"error": str(err)}, status=status.HTTP_400_BAD_REQUEST)
 
         archived_count = 0
 
         if archive_type == 'TRANSACTIONS':
             qs = Transaction.objects.prefetch_related('items').all()
-            if from_date:
-                qs = qs.filter(transaction_date__date__gte=from_date)
-            if to_date:
-                qs = qs.filter(transaction_date__date__lte=to_date)
+            if start_dt:
+                qs = qs.filter(transaction_date__gte=start_dt)
+            if end_dt:
+                qs = qs.filter(transaction_date__lte=end_dt)
 
             archived_objects = []
             ids_to_delete = []
@@ -590,10 +643,10 @@ class AdminArchiveManageView(APIView):
 
         elif archive_type == 'STOCK_ADJUSTMENTS':
             qs = StockAdjustment.objects.all()
-            if from_date:
-                qs = qs.filter(latest_update__date__gte=from_date)
-            if to_date:
-                qs = qs.filter(latest_update__date__lte=to_date)
+            if start_dt:
+                qs = qs.filter(latest_update__gte=start_dt)
+            if end_dt:
+                qs = qs.filter(latest_update__lte=end_dt)
 
             archived_objects = []
             ids_to_delete = []
@@ -622,10 +675,10 @@ class AdminArchiveManageView(APIView):
 
         elif archive_type == 'AUDIT_LOGS':
             qs = AuditLog.objects.exclude(module='System Admin')
-            if from_date:
-                qs = qs.filter(action_time__date__gte=from_date)
-            if to_date:
-                qs = qs.filter(action_time__date__lte=to_date)
+            if start_dt:
+                qs = qs.filter(action_time__gte=start_dt)
+            if end_dt:
+                qs = qs.filter(action_time__lte=end_dt)
 
             archived_objects = []
             ids_to_delete = []
@@ -652,10 +705,10 @@ class AdminArchiveManageView(APIView):
 
         elif archive_type == 'USERS':
             qs = User.objects.filter(is_active=False)
-            if from_date:
-                qs = qs.filter(create_date__date__gte=from_date)
-            if to_date:
-                qs = qs.filter(create_date__date__lte=to_date)
+            if start_dt:
+                qs = qs.filter(create_date__gte=start_dt)
+            if end_dt:
+                qs = qs.filter(create_date__lte=end_dt)
 
             archived_objects = []
             for u in qs:

@@ -2,7 +2,7 @@ from decimal import Decimal
 from django.test import TestCase
 from rest_framework.test import APIClient
 from accounts.models import User, Branch, AuditLog
-from inventory.models import ProductStock
+from inventory.models import ProductStock, Ingredient, IngredientStock, BillOfMaterial
 from pos.models import Product, ProductCategory, Transaction, TransactionItem, PaymentRecord
 
 class POSTransactionTests(TestCase):
@@ -174,4 +174,113 @@ class POSTransactionTests(TestCase):
         }, format='json')
         self.assertEqual(res4.status_code, 400)
         self.assertIn("must be exactly 13 digits", res4.data['error'])
+
+    def _setup_beverage_and_pastries(self):
+        bev_cat = ProductCategory.objects.create(category_name="Espresso Based")
+        coffee_expensive = Product.objects.create(category=bev_cat, product_name="Iced Spanish Latte (16oz)", price=Decimal('150.00'), is_active=True)
+        coffee_regular = Product.objects.create(category=bev_cat, product_name="Americano (12oz)", price=Decimal('100.00'), is_active=True)
+        pastry_budget = Product.objects.create(category=self.category, product_name="Cheese Ensaymada", price=Decimal('75.00'), is_active=True)
+
+        beans = Ingredient.objects.create(ingredient_name="Espresso Beans", measurement_unit="g", cost_per_unit=Decimal('1.00'))
+        IngredientStock.objects.create(branch=self.branch, ingredient=beans, quantity_available=Decimal('5000.00'), reorder_threshold=Decimal('100.00'))
+
+        for coffee in (coffee_expensive, coffee_regular):
+            ProductStock.objects.create(branch=self.branch, product=coffee, quantity_available=Decimal('50.00'))
+            BillOfMaterial.objects.create(product=coffee, ingredient=beans, quantity_required=Decimal('18.00'), measurement_unit='g')
+
+        ProductStock.objects.create(branch=self.branch, product=pastry_budget, quantity_available=Decimal('50.00'))
+        return coffee_expensive, coffee_regular, pastry_budget
+
+    def test_senior_pwd_discount_one_id_multiple_drinks_and_pastries(self):
+        """1 Senior ID + 2 coffees + 3 pastries -> 20% off strictly 1 highest coffee & 1 highest pastry."""
+        coffee_expensive, coffee_regular, pastry_budget = self._setup_beverage_and_pastries()
+        self.client.force_authenticate(user=self.staff)
+
+        # Subtotal = 150 + 100 + 2*120 + 75 = 565.00
+        # Eligible with 1 ID = 150 (highest coffee) + 120 (highest pastry) = 270.00 -> 20% = 54.00
+        # Total = 565.00 - 54.00 = 511.00
+        # Also pass forged client discount_amount/total_amount to ensure server ignores client math.
+        payload = {
+            'items': [
+                {'product_id': coffee_expensive.product_ID, 'quantity': 1, 'unit_price': 150.00},
+                {'product_id': coffee_regular.product_ID, 'quantity': 1, 'unit_price': 100.00},
+                {'product_id': self.product.product_ID, 'quantity': 2, 'unit_price': 120.00},
+                {'product_id': pastry_budget.product_ID, 'quantity': 1, 'unit_price': 75.00},
+            ],
+            'discount_type': 'Senior / PWD (20%)',
+            'discount_id_count': 1,
+            'discount_amount': 113.00,
+            'total_amount': 452.00,
+            'payment_method': 'Cash',
+        }
+        res = self.client.post('/api/pos/checkout/', payload, format='json')
+        self.assertEqual(res.status_code, 201)
+        txn = Transaction.objects.get(transaction_ID=res.data['transaction_ID'])
+        self.assertEqual(txn.subtotal_amount, Decimal('565.00'))
+        self.assertEqual(txn.discount_amount, Decimal('54.00'))
+        self.assertEqual(txn.total_amount, Decimal('511.00'))
+        self.assertEqual(res.data['beverages_discounted'], 1)
+        self.assertEqual(res.data['food_discounted'], 1)
+
+    def test_senior_pwd_discount_two_ids_multiple_drinks_and_pastries(self):
+        """2 Senior IDs + 2 coffees + 3 pastries -> 20% off 2 coffees & 2 highest pastries."""
+        coffee_expensive, coffee_regular, pastry_budget = self._setup_beverage_and_pastries()
+        self.client.force_authenticate(user=self.staff)
+
+        # Subtotal = 150 + 100 + 2*120 + 75 = 565.00
+        # Eligible with 2 IDs = (150 + 100) + (120 + 120) = 490.00 -> 20% = 98.00
+        # Total = 565.00 - 98.00 = 467.00
+        payload = {
+            'items': [
+                {'product_id': coffee_expensive.product_ID, 'quantity': 1, 'unit_price': 150.00},
+                {'product_id': coffee_regular.product_ID, 'quantity': 1, 'unit_price': 100.00},
+                {'product_id': self.product.product_ID, 'quantity': 2, 'unit_price': 120.00},
+                {'product_id': pastry_budget.product_ID, 'quantity': 1, 'unit_price': 75.00},
+            ],
+            'discount_type': 'Senior / PWD (20%)',
+            'discount_id_count': 2,
+            'payment_method': 'Cash',
+        }
+        res = self.client.post('/api/pos/checkout/', payload, format='json')
+        self.assertEqual(res.status_code, 201)
+        txn = Transaction.objects.get(transaction_ID=res.data['transaction_ID'])
+        self.assertEqual(txn.subtotal_amount, Decimal('565.00'))
+        self.assertEqual(txn.discount_amount, Decimal('98.00'))
+        self.assertEqual(txn.total_amount, Decimal('467.00'))
+        self.assertEqual(res.data['beverages_discounted'], 2)
+        self.assertEqual(res.data['food_discounted'], 2)
+
+    def test_senior_pwd_discount_one_id_three_pastries_no_drink(self):
+        """1 Senior ID + 3 pastries (no drink) -> 20% off strictly 1 highest pastry only."""
+        pastry_budget = Product.objects.create(category=self.category, product_name="Mini Cookie Box", price=Decimal('80.00'), is_active=True)
+        ProductStock.objects.create(branch=self.branch, product=pastry_budget, quantity_available=Decimal('30.00'))
+        self.client.force_authenticate(user=self.staff)
+
+        # Subtotal = 2*120 + 1*80 = 320.00 -> 1 pastry discounted (120 * 20% = 24.00) -> Total = 296.00
+        payload = {
+            'items': [
+                {'product_id': self.product.product_ID, 'quantity': 2, 'unit_price': 120.00},
+                {'product_id': pastry_budget.product_ID, 'quantity': 1, 'unit_price': 80.00},
+            ],
+            'discount_type': 'Senior / PWD (20%)',
+            'discount_id_count': 1,
+            'payment_method': 'Cash',
+        }
+        res = self.client.post('/api/pos/checkout/', payload, format='json')
+        self.assertEqual(res.status_code, 201)
+        txn = Transaction.objects.get(transaction_ID=res.data['transaction_ID'])
+        self.assertEqual(txn.subtotal_amount, Decimal('320.00'))
+        self.assertEqual(txn.discount_amount, Decimal('24.00'))
+        self.assertEqual(txn.total_amount, Decimal('296.00'))
+        self.assertEqual(res.data['beverages_discounted'], 0)
+        self.assertEqual(res.data['food_discounted'], 1)
+
+        # Invalid ID count < 1 must fail cleanly with 400
+        bad_res = self.client.post('/api/pos/checkout/', {
+            'items': [{'product_id': self.product.product_ID, 'quantity': 1, 'unit_price': 120.00}],
+            'discount_type': 'Senior / PWD (20%)',
+            'discount_id_count': 0,
+            'payment_method': 'Cash',
+        }, format='json')
+        self.assertEqual(bad_res.status_code, 400)
 

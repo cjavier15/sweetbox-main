@@ -546,7 +546,7 @@
     <div class="tab-pane fade" id="prescriptive">
         <!-- Prescriptive KPIs -->
         <div class="row g-3 mb-4">
-            <div class="col-12 col-md-4">
+            <div class="col-12 col-sm-6">
                 <div class="card sb-card sb-kpi-card sb-kpi-card-split border-0 h-100 kpi-accent-danger">
                     <div class="d-flex align-items-center justify-content-between h-100 w-100 min-w-0">
                         <div class="d-flex flex-column justify-content-center min-w-0">
@@ -559,7 +559,7 @@
                     </div>
                 </div>
             </div>
-            <div class="col-6 col-md-4">
+            <div class="col-12 col-sm-6">
                 <div class="card sb-card sb-kpi-card sb-kpi-card-split border-0 h-100 kpi-accent-warning">
                     <div class="d-flex align-items-center justify-content-between h-100 w-100 min-w-0">
                         <div class="d-flex flex-column justify-content-center min-w-0">
@@ -568,19 +568,6 @@
                         </div>
                         <div class="kpi-icon-container" style="background-color: var(--sb-warning-bg); color: var(--sb-warning);">
                             <i class="fas fa-triangle-exclamation"></i>
-                        </div>
-                    </div>
-                </div>
-            </div>
-            <div class="col-6 col-md-4">
-                <div class="card sb-card sb-kpi-card sb-kpi-card-split border-0 h-100 kpi-accent-success">
-                    <div class="d-flex align-items-center justify-content-between h-100 w-100 min-w-0">
-                        <div class="d-flex flex-column justify-content-center min-w-0">
-                            <span class="kpi-label">Est. Loss Prevented</span>
-                            <h2 class="stat-value tabular-nums mb-0" id="kpi-pa-loss" style="color: var(--sb-success);">₱0</h2>
-                        </div>
-                        <div class="kpi-icon-container" style="background-color: var(--sb-success-bg); color: var(--sb-success);">
-                            <i class="fas fa-shield-heart"></i>
                         </div>
                     </div>
                 </div>
@@ -2400,6 +2387,21 @@
         return `<span class="badge status-badge status-instock" style="background-color: var(--sb-success-bg, #ECFDF5) !important; color: var(--sb-success-text, #059669) !important; border: 1px solid rgba(5, 150, 105, 0.25) !important;">In Stock</span>`;
     };
 
+    window.renderStockStatusCell = function(item) {
+        const stockHtml = getStatusBadgeHtml(item.status);
+        let expiryHtml = '';
+        if (item.is_expired) {
+            expiryHtml = `<span class="badge status-badge status-critical" style="background-color: var(--sb-danger-bg, #FEF2F2) !important; color: var(--sb-danger-text, #DC2626) !important; border: 1px solid rgba(220, 38, 38, 0.25) !important;"><i class="fas fa-circle-xmark me-1"></i>Expired</span>`;
+        } else if (item.is_expiring_soon) {
+            const d = item.days_until_expiry;
+            const expLabel = (d === 0) ? 'Expiring Today' : (typeof d === 'number' && d > 0 ? `Expiring in ${d}d` : 'Expiring Soon');
+            expiryHtml = `<span class="badge status-badge status-expiring" style="background-color: #FFEDD5 !important; color: #9A3412 !important; border: 1px solid rgba(234, 88, 12, 0.25) !important;"><i class="fas fa-clock me-1"></i>${expLabel}</span>`;
+        }
+        return expiryHtml
+            ? `<div class="d-flex flex-wrap align-items-center gap-1">${stockHtml}${expiryHtml}</div>`
+            : stockHtml;
+    };
+
     function renderKPIs(kpis, productKpis) {
         // Stock Tracker KPIs
         if (kpis) {
@@ -2417,11 +2419,6 @@
             if (kpiPaCrit) kpiPaCrit.innerText = kpis.critical !== undefined ? kpis.critical : 0;
             const kpiPaHigh = document.getElementById('kpi-pa-high');
             if (kpiPaHigh) kpiPaHigh.innerText = kpis.low_stock !== undefined ? kpis.low_stock : 0;
-            
-            // Estimated Loss Prevented formula: Critical items * ₱5000 risk + Low items * ₱1500 risk
-            const lossPrevented = ((kpis.critical || 0) * 5000) + ((kpis.low_stock || 0) * 1500);
-            const kpiPaLoss = document.getElementById('kpi-pa-loss');
-            if (kpiPaLoss) kpiPaLoss.innerText = `₱${lossPrevented.toLocaleString()}`;
         }
 
         // Product Watch KPIs
@@ -2577,10 +2574,11 @@
                 countCrit++;
             } else if (item.status === 'Low Stock') {
                 countLow++;
-            } else if (item.status === 'Expiring Soon' || item.is_expiring_soon) {
-                countExp++;
             } else {
                 countIn++;
+            }
+            if (item.is_expiring_soon) {
+                countExp++;
             }
         });
 
@@ -2598,9 +2596,6 @@
         if (kpiPaCrit) kpiPaCrit.innerText = countCrit;
         const kpiPaHigh = document.getElementById('kpi-pa-high');
         if (kpiPaHigh) kpiPaHigh.innerText = countLow;
-        const lossPrevented = (countCrit * 5000) + (countLow * 1500);
-        const kpiPaLoss = document.getElementById('kpi-pa-loss');
-        if (kpiPaLoss) kpiPaLoss.innerText = `₱${lossPrevented.toLocaleString()}`;
 
         // 3. Status filter
         const filtered = scopeItems.filter(item => {
@@ -2608,7 +2603,7 @@
                 return (item.status === 'Critical' || item.status === 'Out of Stock' || item.is_critical_or_oos);
             }
             if (selectedStatus === 'Expiring Soon') {
-                return (item.status === 'Expiring Soon' || item.is_expiring_soon);
+                return Boolean(item.is_expiring_soon);
             }
             if (selectedStatus === 'Low Stock') {
                 return item.status === 'Low Stock';
@@ -2664,7 +2659,7 @@
                 <td class="text-muted tabular-nums">${i.threshold}</td>
                 <td><span class="badge bg-light text-muted border">${i.branch}</span></td>
                 <td class="text-muted small tabular-nums">${i.expiry}</td>
-                <td>${getStatusBadgeHtml(i.status)}</td>
+                <td>${renderStockStatusCell(i)}</td>
                 <td class="text-end pe-4 text-nowrap">${actionHtml}</td>
             </tr>`;
         }).join('');
@@ -2961,7 +2956,7 @@
                 <td class="fw-bold tabular-nums">${p.quantity} <small class="text-muted fw-normal">${qtyUnit}</small></td>
                 <td class="text-muted tabular-nums">${p.threshold}</td>
                 <td><span class="badge bg-light text-muted border">${p.branch}</span></td>
-                <td>${getStatusBadgeHtml(p.status)}</td>
+                <td>${renderStockStatusCell(p)}</td>
                 <td class="text-end pe-4 text-nowrap">
                     ${actionHtml}
                 </td>
@@ -3612,9 +3607,23 @@
             batchInput.value = (item && item.batch_number) ? item.batch_number : '';
         }
 
+        function normalizeIsoDateInput(val) {
+            if (!val) return '';
+            const str = String(val).trim();
+            if (!str || str.toUpperCase() === 'N/A' || str.toLowerCase() === 'null') return '';
+            const isoMatch = str.match(/^(\d{4}-\d{2}-\d{2})/);
+            if (isoMatch) return isoMatch[1];
+            const parsed = new Date(str);
+            if (isNaN(parsed.getTime())) return '';
+            const y = parsed.getFullYear();
+            const m = String(parsed.getMonth() + 1).padStart(2, '0');
+            const d = String(parsed.getDate()).padStart(2, '0');
+            return `${y}-${m}-${d}`;
+        }
+
         const expiryInput = document.getElementById('adj-expiry');
         if (expiryInput) {
-            expiryInput.value = (item && item.raw_expiry) ? item.raw_expiry : '';
+            expiryInput.value = normalizeIsoDateInput(item ? (item.raw_expiry || item.expiry) : '');
         }
 
         const modeSelect = document.getElementById('adj-action-mode');
@@ -3841,7 +3850,7 @@
         if (batchVal) payload.batch_number = batchVal;
 
         const expiryVal = document.getElementById('adj-expiry').value;
-        if (expiryVal) payload.expiry_date = expiryVal;
+        payload.expiry_date = expiryVal ? expiryVal : null;
 
         if (mode === 'relative') {
             const qtyVal = parseFloat(document.getElementById('adj-qty').value);

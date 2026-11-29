@@ -1303,13 +1303,20 @@
         } catch (error) { console.error("Failed to load events."); }
     }
 
+    function formatLocalIsoDate(dateObj = new Date()) {
+        const y = dateObj.getFullYear();
+        const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+        const d = String(dateObj.getDate()).padStart(2, '0');
+        return `${y}-${m}-${d}`;
+    }
+
     async function submitEvent(e) {
         e.preventDefault();
         const evName = document.getElementById('ev-name').value.trim();
         const evType = document.getElementById('ev-type').value;
         const evImpact = document.getElementById('ev-impact').value;
-        const startDate = document.getElementById('ev-start').value;
-        const endDate = document.getElementById('ev-end').value;
+        const startDate = (document.getElementById('ev-start').value || '').slice(0, 10);
+        const endDate = (document.getElementById('ev-end').value || '').slice(0, 10);
 
         if (!evName) {
             alert("Event name cannot be empty.");
@@ -1319,8 +1326,12 @@
             alert("Event name cannot exceed 100 characters.");
             return;
         }
+        if (!startDate || !endDate) {
+            alert("Both start date and end date are required.");
+            return;
+        }
 
-        const todayStr = new Date().toISOString().split('T')[0];
+        const todayStr = formatLocalIsoDate();
         if (startDate > todayStr) {
             alert("Start date cannot be in the future.");
             return;
@@ -1490,7 +1501,7 @@
         }
 
         // Initialize and bind date range pickers
-        const todayStr = new Date().toISOString().split('T')[0];
+        const todayStr = formatLocalIsoDate();
         const evStart = document.getElementById('ev-start');
         const evEnd = document.getElementById('ev-end');
         if (evStart && evEnd) {
@@ -1511,6 +1522,16 @@
                 } else {
                     evStart.max = todayStr;
                 }
+            });
+        }
+
+        const evModalEl = document.getElementById('eventModal');
+        if (evModalEl && evStart && evEnd) {
+            evModalEl.addEventListener('show.bs.modal', () => {
+                const nowStr = formatLocalIsoDate();
+                evStart.max = nowStr;
+                evEnd.max = nowStr;
+                evEnd.removeAttribute('min');
             });
         }
 

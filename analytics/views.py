@@ -16,7 +16,7 @@ from accounts.models import Branch, AuditLog, User
 from .services import generate_restock_directive, generate_sales_report
 from django.http import HttpResponse
 from django.utils import timezone
-from datetime import timedelta
+from datetime import datetime, time, timedelta
 from django.db import transaction as db_transaction
 from inventory.models import IngredientStock, BillOfMaterial, ProductStock, ConstraintParameter, RestockRequest, ProductTransfer, StockAdjustment
 from decimal import Decimal
@@ -286,7 +286,7 @@ class SalesChatbotView(APIView):
             "branch": log.branch.name if log.branch else "Headquarters",
             "query": log.query_text,
             "response": log.response_text,
-            "created_at": log.created_time.strftime("%b %d, %Y %I:%M %p")
+            "created_at": timezone.localtime(log.created_time).strftime("%b %d, %Y %I:%M %p")
         } for log in reversed(logs)]
         
         return Response({
@@ -394,19 +394,26 @@ class EnterpriseDashboardDataView(APIView):
             target_branch = Branch.objects.filter(branch_ID=branch_param).first()
 
         time_filter = request.GET.get('filter', 'this_month')
-        today = timezone.now()
-        
-        # Determine Date Ranges
-        if time_filter == 'this_week':
-            days = 7
-        elif time_filter == 'last_7_months':
-            days = 210
-        else: # 'this_month'
-            days = 30
-            
-        start_date = today - timedelta(days=days)
-        prev_start_date = start_date - timedelta(days=days)
-        
+        now = timezone.now()
+        today_local = timezone.localdate()
+        tz = timezone.get_current_timezone()
+        end_of_today = timezone.make_aware(datetime.combine(today_local, time.max), tz)
+
+        from_str = (request.GET.get('from_date') or '').strip()
+        to_str = (request.GET.get('to_date') or '').strip()
+        custom_from = None
+        custom_to = None
+        try:
+            if from_str and from_str.lower() not in ('null', 'none', 'n/a'):
+                custom_from = datetime.strptime(from_str[:10], '%Y-%m-%d').date()
+            if to_str and to_str.lower() not in ('null', 'none', 'n/a'):
+                custom_to = datetime.strptime(to_str[:10], '%Y-%m-%d').date()
+        except (ValueError, TypeError):
+            return Response({"error": "Invalid date format. Use YYYY-MM-DD."}, status=status.HTTP_400_BAD_REQUEST)
+
+        if custom_from and custom_to and custom_from > custom_to:
+            return Response({"error": "From date cannot be later than To date."}, status=status.HTTP_400_BAD_REQUEST)
+
         # Base QuerySets: Strictly completed transactions, excluding voided/refunded/cancelled
         base_txns = Transaction.objects.filter(transaction_status='Completed').exclude(
             transaction_status__in=['Voided', 'Refunded', 'Cancelled']
@@ -414,8 +421,26 @@ class EnterpriseDashboardDataView(APIView):
         if target_branch:
             base_txns = base_txns.filter(branch=target_branch)
 
-        txns_current = base_txns.filter(transaction_date__gte=start_date)
-        txns_prev = base_txns.filter(transaction_date__gte=prev_start_date, transaction_date__lt=start_date)
+        if custom_from or custom_to:
+            eff_to_date = custom_to or today_local
+            eff_from_date = custom_from or (eff_to_date - timedelta(days=29))
+            start_date = timezone.make_aware(datetime.combine(eff_from_date, time.min), tz)
+            end_date = timezone.make_aware(datetime.combine(eff_to_date, time.max), tz)
+            days = max(1, (eff_to_date - eff_from_date).days + 1)
+            prev_start_date = start_date - timedelta(days=days)
+            txns_current = base_txns.filter(transaction_date__gte=start_date, transaction_date__lte=end_date)
+            txns_prev = base_txns.filter(transaction_date__gte=prev_start_date, transaction_date__lt=start_date)
+        else:
+            if time_filter == 'this_week':
+                days = 7
+            elif time_filter == 'last_7_months':
+                days = 210
+            else: # 'this_month'
+                days = 30
+            start_date = now - timedelta(days=days)
+            prev_start_date = start_date - timedelta(days=days)
+            txns_current = base_txns.filter(transaction_date__gte=start_date)
+            txns_prev = base_txns.filter(transaction_date__gte=prev_start_date, transaction_date__lt=start_date)
         
         # Pre-calculate unit BOM recipe costs once in memory
         product_recipe_costs = {}
@@ -458,7 +483,7 @@ class EnterpriseDashboardDataView(APIView):
             margin_trend = 100.0 if gross_margin > 0 else 0.0
 
         # Stock Levels, Dormant Stocks & Hub-and-Spoke Valuation
-        thirty_days_ago = today - timedelta(days=30)
+        thirty_days_ago = now - timedelta(days=30)
         sold_prod_ids = set(TransactionItem.objects.filter(
             transaction__transaction_status='Completed',
             transaction__transaction_date__gte=thirty_days_ago
@@ -471,7 +496,7 @@ class EnterpriseDashboardDataView(APIView):
                 prod_stocks = ProductStock.objects.filter(branch=target_branch).select_related('product')
                 total_stock_value = sum((ps.total_cost if ps.total_cost > 0 else (Decimal(str(ps.quantity_available)) * get_prod_cost(ps.product_id, ps.product.price))) for ps in prod_stocks)
                 stockouts = ProductStock.objects.filter(branch=target_branch, quantity_available__lte=0).count()
-                exp_prod = sum((Decimal(str(ps.quantity_available)) * get_prod_cost(ps.product_id, ps.product.price) for ps in ProductStock.objects.filter(branch=target_branch, expiry_date__lte=today)), Decimal('0.00'))
+                exp_prod = sum((Decimal(str(ps.quantity_available)) * get_prod_cost(ps.product_id, ps.product.price) for ps in ProductStock.objects.filter(branch=target_branch, quantity_available__gt=0, expiry_date__lte=end_of_today)), Decimal('0.00'))
                 dormant_prod = sum((Decimal(str(ps.quantity_available)) * get_prod_cost(ps.product_id, ps.product.price) for ps in ProductStock.objects.filter(branch=target_branch, quantity_available__gt=0).exclude(product_id__in=sold_prod_ids)), Decimal('0.00'))
                 dead_stock_value = round(exp_prod + (dormant_prod * Decimal('0.25')), 2)
             else:
@@ -479,8 +504,8 @@ class EnterpriseDashboardDataView(APIView):
                 prod_cost = sum((ps.total_cost if ps.total_cost > 0 else (Decimal(str(ps.quantity_available)) * get_prod_cost(ps.product_id, ps.product.price))) for ps in ProductStock.objects.filter(branch=target_branch).select_related('product'))
                 total_stock_value = ing_cost + prod_cost
                 stockouts = IngredientStock.objects.filter(branch=target_branch, quantity_available__lte=0).count() + ProductStock.objects.filter(branch=target_branch, quantity_available__lte=0).count()
-                exp_ing = sum((s.total_cost for s in IngredientStock.objects.filter(branch=target_branch, expiry_date__lte=today)), Decimal('0.00'))
-                exp_prod = sum((Decimal(str(ps.quantity_available)) * get_prod_cost(ps.product_id, ps.product.price) for ps in ProductStock.objects.filter(branch=target_branch, expiry_date__lte=today)), Decimal('0.00'))
+                exp_ing = sum((s.total_cost for s in IngredientStock.objects.filter(branch=target_branch, quantity_available__gt=0, expiry_date__lte=end_of_today)), Decimal('0.00'))
+                exp_prod = sum((Decimal(str(ps.quantity_available)) * get_prod_cost(ps.product_id, ps.product.price) for ps in ProductStock.objects.filter(branch=target_branch, quantity_available__gt=0, expiry_date__lte=end_of_today)), Decimal('0.00'))
                 dormant_prod = sum((Decimal(str(ps.quantity_available)) * get_prod_cost(ps.product_id, ps.product.price) for ps in ProductStock.objects.filter(branch=target_branch, quantity_available__gt=0).exclude(product_id__in=sold_prod_ids)), Decimal('0.00'))
                 dead_stock_value = round(exp_ing + exp_prod + (dormant_prod * Decimal('0.25')), 2)
         else:
@@ -488,8 +513,8 @@ class EnterpriseDashboardDataView(APIView):
             prod_cost = sum((ps.total_cost if ps.total_cost > 0 else (Decimal(str(ps.quantity_available)) * get_prod_cost(ps.product_id, ps.product.price))) for ps in ProductStock.objects.all().select_related('product'))
             total_stock_value = ing_cost + prod_cost
             stockouts = IngredientStock.objects.filter(quantity_available__lte=0).count() + ProductStock.objects.filter(quantity_available__lte=0).count()
-            exp_ing = sum((s.total_cost for s in IngredientStock.objects.filter(expiry_date__lte=today)), Decimal('0.00'))
-            exp_prod = sum((Decimal(str(ps.quantity_available)) * get_prod_cost(ps.product_id, ps.product.price) for ps in ProductStock.objects.filter(expiry_date__lte=today)), Decimal('0.00'))
+            exp_ing = sum((s.total_cost for s in IngredientStock.objects.filter(quantity_available__gt=0, expiry_date__lte=end_of_today)), Decimal('0.00'))
+            exp_prod = sum((Decimal(str(ps.quantity_available)) * get_prod_cost(ps.product_id, ps.product.price) for ps in ProductStock.objects.filter(quantity_available__gt=0, expiry_date__lte=end_of_today)), Decimal('0.00'))
             dormant_prod = sum((Decimal(str(ps.quantity_available)) * get_prod_cost(ps.product_id, ps.product.price) for ps in ProductStock.objects.filter(quantity_available__gt=0).exclude(product_id__in=sold_prod_ids)), Decimal('0.00'))
             dead_stock_value = round(exp_ing + exp_prod + (dormant_prod * Decimal('0.25')), 2)
 
@@ -528,26 +553,29 @@ class EnterpriseDashboardDataView(APIView):
             'total_branches': total_branches
         }
 
-        # 2. Time-Series: Daily/Monthly Sales Overview
-        sales_over_time = txns_current.annotate(
-            txn_day=Cast('transaction_date', DateField())
-        ).values('txn_day').annotate(total=Sum('total_amount')).order_by('txn_day')
+        # 2. Time-Series: Daily/Monthly Sales Overview in Asia/Manila local dates
+        daily_buckets = {}
+        for txn_dt, amt in txns_current.order_by('transaction_date').values_list('transaction_date', 'total_amount'):
+            if not txn_dt:
+                continue
+            local_day = timezone.localtime(txn_dt).date() if timezone.is_aware(txn_dt) else txn_dt.date()
+            daily_buckets[local_day] = daily_buckets.get(local_day, 0.0) + float(amt or 0)
 
+        sorted_days = sorted(daily_buckets.keys())
         if time_filter == 'last_7_months':
             monthly_buckets = {}
-            for s in sales_over_time:
-                day = s['txn_day']
-                if day:
-                    month_label = day.strftime('%b %Y')
-                    monthly_buckets[month_label] = monthly_buckets.get(month_label, 0.0) + float(s['total'])
+            for day in sorted_days:
+                month_label = day.strftime('%b %Y')
+                monthly_buckets[month_label] = monthly_buckets.get(month_label, 0.0) + daily_buckets[day]
             time_series = {
                 'labels': list(monthly_buckets.keys()),
                 'data': list(monthly_buckets.values())
             }
         else:
-            time_labels = [s['txn_day'].strftime('%b %d') if s['txn_day'] else 'N/A' for s in sales_over_time]
-            time_data = [float(s['total']) for s in sales_over_time]
-            time_series = {'labels': time_labels, 'data': time_data}
+            time_series = {
+                'labels': [d.strftime('%b %d') for d in sorted_days],
+                'data': [daily_buckets[d] for d in sorted_days]
+            }
 
         # 3. Payment Methods
         payments = PaymentRecord.objects.filter(transaction__in=txns_current).values('payment_method').annotate(count=Count('payment_method'))
@@ -578,14 +606,14 @@ class EnterpriseDashboardDataView(APIView):
                 b_prod = sum((ps.total_cost if ps.total_cost > 0 else (Decimal(str(ps.quantity_available)) * get_prod_cost(ps.product_id, ps.product.price))) for ps in ProductStock.objects.filter(branch=b).select_related('product'))
                 b_inv_val = b_ing + b_prod
                 b_stockouts = IngredientStock.objects.filter(branch=b, quantity_available__lte=0).count() + ProductStock.objects.filter(branch=b, quantity_available__lte=0).count()
-                b_exp_ing = sum((s.total_cost for s in IngredientStock.objects.filter(branch=b, expiry_date__lte=today)), Decimal('0.00'))
-                b_exp_prod = sum((Decimal(str(ps.quantity_available)) * get_prod_cost(ps.product_id, ps.product.price) for ps in ProductStock.objects.filter(branch=b, expiry_date__lte=today)), Decimal('0.00'))
+                b_exp_ing = sum((s.total_cost for s in IngredientStock.objects.filter(branch=b, quantity_available__gt=0, expiry_date__lte=end_of_today)), Decimal('0.00'))
+                b_exp_prod = sum((Decimal(str(ps.quantity_available)) * get_prod_cost(ps.product_id, ps.product.price) for ps in ProductStock.objects.filter(branch=b, quantity_available__gt=0, expiry_date__lte=end_of_today)), Decimal('0.00'))
                 b_dormant = sum((Decimal(str(ps.quantity_available)) * get_prod_cost(ps.product_id, ps.product.price) for ps in ProductStock.objects.filter(branch=b, quantity_available__gt=0).exclude(product_id__in=sold_prod_ids)), Decimal('0.00'))
                 b_dead_stock = round(b_exp_ing + b_exp_prod + (b_dormant * Decimal('0.25')), 2)
             else:
                 b_inv_val = sum((ps.total_cost if ps.total_cost > 0 else (Decimal(str(ps.quantity_available)) * get_prod_cost(ps.product_id, ps.product.price))) for ps in ProductStock.objects.filter(branch=b).select_related('product'))
                 b_stockouts = ProductStock.objects.filter(branch=b, quantity_available__lte=0).count()
-                b_exp_prod = sum((Decimal(str(ps.quantity_available)) * get_prod_cost(ps.product_id, ps.product.price) for ps in ProductStock.objects.filter(branch=b, expiry_date__lte=today)), Decimal('0.00'))
+                b_exp_prod = sum((Decimal(str(ps.quantity_available)) * get_prod_cost(ps.product_id, ps.product.price) for ps in ProductStock.objects.filter(branch=b, quantity_available__gt=0, expiry_date__lte=end_of_today)), Decimal('0.00'))
                 b_dormant = sum((Decimal(str(ps.quantity_available)) * get_prod_cost(ps.product_id, ps.product.price) for ps in ProductStock.objects.filter(branch=b, quantity_available__gt=0).exclude(product_id__in=sold_prod_ids)), Decimal('0.00'))
                 b_dead_stock = round(b_exp_prod + (b_dormant * Decimal('0.25')), 2)
 
@@ -871,7 +899,7 @@ class ExternalVariableView(APIView):
             except (ValueError, TypeError):
                 return Response({"error": "Invalid date format. Use YYYY-MM-DD."}, status=status.HTTP_400_BAD_REQUEST)
 
-            today = timezone.now().date()
+            today = timezone.localdate()
             if start_date > today:
                 return Response({"error": "Start date cannot be in the future."}, status=status.HTTP_400_BAD_REQUEST)
             if end_date > today:
@@ -904,7 +932,8 @@ class RunETLPipelineView(APIView):
         if getattr(request.user, 'role', '') != 'Business Owner':
             return Response({"error": "Only the Business Owner can execute ETL jobs."}, status=403)
         
-        today = timezone.now().date()
+        today = timezone.localdate()
+        end_of_today = timezone.make_aware(datetime.combine(today, time.max), timezone.get_current_timezone())
         cutoff_date = timezone.now() - timedelta(days=180)
         thirty_days_ago = timezone.now() - timedelta(days=30)
         branches = Branch.objects.all()
@@ -949,13 +978,13 @@ class RunETLPipelineView(APIView):
                 stockouts = IngredientStock.objects.filter(branch=branch, quantity_available__lte=0).count() + ProductStock.objects.filter(branch=branch, quantity_available__lte=0).count()
 
             # Calculate dead stock value: expired items + 0.25 * dormant inventory
-            exp_prod_val = sum((Decimal(str(ps.quantity_available)) * bom_cost_map.get(ps.product_id, ps.product.price * Decimal('0.38')) for ps in ProductStock.objects.filter(branch=branch, expiry_date__lte=today)), Decimal('0.00'))
+            exp_prod_val = sum((Decimal(str(ps.quantity_available)) * bom_cost_map.get(ps.product_id, ps.product.price * Decimal('0.38')) for ps in ProductStock.objects.filter(branch=branch, quantity_available__gt=0, expiry_date__lte=end_of_today)), Decimal('0.00'))
             dormant_val = sum((Decimal(str(ps.quantity_available)) * bom_cost_map.get(ps.product_id, ps.product.price * Decimal('0.38')) for ps in ProductStock.objects.filter(branch=branch, quantity_available__gt=0).exclude(product_id__in=TransactionItem.objects.filter(transaction__transaction_status='Completed', transaction__transaction_date__gte=thirty_days_ago).values_list('product_id', flat=True))), Decimal('0.00'))
             
             if is_satellite_branch:
                 dead_stock_val = round(exp_prod_val + (dormant_val * Decimal('0.25')), 2)
             else:
-                exp_ing_val = sum((s.total_cost for s in IngredientStock.objects.filter(branch=branch, expiry_date__lte=today)), Decimal('0.00'))
+                exp_ing_val = sum((s.total_cost for s in IngredientStock.objects.filter(branch=branch, quantity_available__gt=0, expiry_date__lte=end_of_today)), Decimal('0.00'))
                 dead_stock_val = round(exp_ing_val + exp_prod_val + (dormant_val * Decimal('0.25')), 2)
 
             # Apply Panel Formulas
@@ -1057,7 +1086,8 @@ class ExportKPIReportView(APIView):
             days = 30
             tf_label = 'This Month (30 Days)'
 
-        today = timezone.now().date()
+        today = timezone.localdate()
+        end_of_today = timezone.make_aware(datetime.combine(today, time.max), timezone.get_current_timezone())
         start_date = timezone.now() - timedelta(days=days)
 
         # Target branch evaluation
@@ -1113,7 +1143,7 @@ class ExportKPIReportView(APIView):
                         unit_c = bom_cost_map.get(ps.product_id, ps.product.price * Decimal('0.38'))
                         inv_val += Decimal(str(ps.quantity_available)) * unit_c
                 stockouts = ProductStock.objects.filter(branch=branch, quantity_available__lte=0).count()
-                exp_prod = sum((Decimal(str(ps.quantity_available)) * bom_cost_map.get(ps.product_id, ps.product.price * Decimal('0.38')) for ps in ProductStock.objects.filter(branch=branch, expiry_date__lte=today)), Decimal('0.00'))
+                exp_prod = sum((Decimal(str(ps.quantity_available)) * bom_cost_map.get(ps.product_id, ps.product.price * Decimal('0.38')) for ps in ProductStock.objects.filter(branch=branch, quantity_available__gt=0, expiry_date__lte=end_of_today)), Decimal('0.00'))
                 dormant_prod = sum((Decimal(str(ps.quantity_available)) * bom_cost_map.get(ps.product_id, ps.product.price * Decimal('0.38')) for ps in ProductStock.objects.filter(branch=branch, quantity_available__gt=0).exclude(product_id__in=sold_prod_ids)), Decimal('0.00'))
                 dead_stock_value = round(exp_prod + (dormant_prod * Decimal('0.25')), 2)
             else:
@@ -1128,8 +1158,8 @@ class ExportKPIReportView(APIView):
                         comp_prod += Decimal(str(ps.quantity_available)) * unit_c
                 inv_val = ing_cost + max(prod_cost, comp_prod)
                 stockouts = IngredientStock.objects.filter(branch=branch, quantity_available__lte=0).count() + ProductStock.objects.filter(branch=branch, quantity_available__lte=0).count()
-                exp_ing = sum((s.total_cost for s in IngredientStock.objects.filter(branch=branch, expiry_date__lte=today)), Decimal('0.00'))
-                exp_prod = sum((Decimal(str(ps.quantity_available)) * bom_cost_map.get(ps.product_id, ps.product.price * Decimal('0.38')) for ps in ProductStock.objects.filter(branch=branch, expiry_date__lte=today)), Decimal('0.00'))
+                exp_ing = sum((s.total_cost for s in IngredientStock.objects.filter(branch=branch, quantity_available__gt=0, expiry_date__lte=end_of_today)), Decimal('0.00'))
+                exp_prod = sum((Decimal(str(ps.quantity_available)) * bom_cost_map.get(ps.product_id, ps.product.price * Decimal('0.38')) for ps in ProductStock.objects.filter(branch=branch, quantity_available__gt=0, expiry_date__lte=end_of_today)), Decimal('0.00'))
                 dormant_prod = sum((Decimal(str(ps.quantity_available)) * bom_cost_map.get(ps.product_id, ps.product.price * Decimal('0.38')) for ps in ProductStock.objects.filter(branch=branch, quantity_available__gt=0).exclude(product_id__in=sold_prod_ids)), Decimal('0.00'))
                 dead_stock_value = round(exp_ing + exp_prod + (dormant_prod * Decimal('0.25')), 2)
 

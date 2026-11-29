@@ -1068,5 +1068,93 @@ class InventoryTests(TestCase):
         self.assertIn(po_sat_prod.prescriptive_output_ID, sat_ids)
         self.assertNotIn(po_hub_prod.prescriptive_output_ID, sat_ids)
 
+    def test_unified_expiring_soon_rules_and_clear_expiry(self):
+        """
+        Verify Expiring Soon indicator rules:
+        - null expiry_date -> not expiring, not expired
+        - > 7 days expiry -> Fresh, not expiring
+        - 0..7 days expiry with qty > 0 -> is_expiring_soon=True (even if Low Stock)
+        - past expiry date with qty > 0 -> is_expired=True, is_expiring_soon=False
+        - 0-stock item with near expiry -> ignored from active Expiring Soon & Expired
+        """
+        from datetime import datetime, time
+        from django.utils import timezone
+        from inventory.views import EXPIRING_SOON_DAYS
+
+        local_today = timezone.localdate()
+        tz = timezone.get_current_timezone()
+
+        def make_exp(days_delta):
+            d = local_today + timezone.timedelta(days=days_delta)
+            return timezone.make_aware(datetime.combine(d, time(23, 59, 59)), tz)
+
+        # self.flour_stock already exists with expiry_date=None, qty=20, threshold=5
+        ing_fresh = Ingredient.objects.create(ingredient_name="Vanilla Fresh", measurement_unit="ml", cost_per_unit=Decimal('10.00'))
+        ing_soon_low = Ingredient.objects.create(ingredient_name="Cream Expiring Low", measurement_unit="ml", cost_per_unit=Decimal('20.00'))
+        ing_soon_today = Ingredient.objects.create(ingredient_name="Milk Today", measurement_unit="ml", cost_per_unit=Decimal('15.00'))
+        ing_expired = Ingredient.objects.create(ingredient_name="Yeast Expired", measurement_unit="g", cost_per_unit=Decimal('5.00'))
+        ing_oos_soon = Ingredient.objects.create(ingredient_name="Depleted Butter", measurement_unit="kg", cost_per_unit=Decimal('50.00'))
+
+        IngredientStock.objects.create(branch=self.hub, ingredient=ing_fresh, quantity_available=Decimal('20.00'), reorder_threshold=Decimal('5.00'), expiry_date=make_exp(EXPIRING_SOON_DAYS + 3))
+        IngredientStock.objects.create(branch=self.hub, ingredient=ing_soon_low, quantity_available=Decimal('7.00'), reorder_threshold=Decimal('10.00'), expiry_date=make_exp(3))
+        IngredientStock.objects.create(branch=self.hub, ingredient=ing_soon_today, quantity_available=Decimal('12.00'), reorder_threshold=Decimal('5.00'), expiry_date=make_exp(0))
+        IngredientStock.objects.create(branch=self.hub, ingredient=ing_expired, quantity_available=Decimal('8.00'), reorder_threshold=Decimal('5.00'), expiry_date=make_exp(-2))
+        IngredientStock.objects.create(branch=self.hub, ingredient=ing_oos_soon, quantity_available=Decimal('0.00'), reorder_threshold=Decimal('5.00'), expiry_date=make_exp(2))
+
+        self.client.force_authenticate(user=self.owner)
+        res = self.client.get(f'/api/inventory/stock/?branch={self.hub.branch_ID}')
+        self.assertEqual(res.status_code, 200)
+
+        by_name = {item['ingredient_name']: item for item in res.data['inventory']}
+
+        # 1. Null expiry
+        self.assertFalse(by_name['Flour']['is_expiring_soon'])
+        self.assertFalse(by_name['Flour']['is_expired'])
+        self.assertEqual(by_name['Flour']['expiry_status'], 'None')
+        self.assertEqual(by_name['Flour']['raw_expiry'], '')
+
+        # 2. >7 days
+        self.assertFalse(by_name['Vanilla Fresh']['is_expiring_soon'])
+        self.assertFalse(by_name['Vanilla Fresh']['is_expired'])
+        self.assertEqual(by_name['Vanilla Fresh']['expiry_status'], 'Fresh')
+
+        # 3. 0..7 days (including Low Stock item!)
+        self.assertTrue(by_name['Cream Expiring Low']['is_expiring_soon'])
+        self.assertFalse(by_name['Cream Expiring Low']['is_expired'])
+        self.assertEqual(by_name['Cream Expiring Low']['expiry_status'], 'Expiring Soon')
+        self.assertEqual(by_name['Cream Expiring Low']['status'], 'Low Stock')
+        self.assertEqual(by_name['Cream Expiring Low']['days_until_expiry'], 3)
+
+        self.assertTrue(by_name['Milk Today']['is_expiring_soon'])
+        self.assertEqual(by_name['Milk Today']['days_until_expiry'], 0)
+
+        # 4. Expired
+        self.assertTrue(by_name['Yeast Expired']['is_expired'])
+        self.assertFalse(by_name['Yeast Expired']['is_expiring_soon'])
+        self.assertEqual(by_name['Yeast Expired']['expiry_status'], 'Expired')
+
+        # 5. 0-stock with near expiry ignored
+        self.assertFalse(by_name['Depleted Butter']['is_expiring_soon'])
+        self.assertFalse(by_name['Depleted Butter']['is_expired'])
+        self.assertEqual(by_name['Depleted Butter']['expiry_status'], 'None')
+
+        # KPI count matches exact count of items with is_expiring_soon == True
+        exp_items = [x for x in res.data['inventory'] if x['is_expiring_soon']]
+        self.assertEqual(res.data['kpis']['expiring'], len(exp_items))
+        self.assertEqual(res.data['kpis']['expiring'], 2)
+
+        # ManualStockAdjustmentView clearing expiry_date via null works cleanly
+        stock_id = by_name['Milk Today']['id']
+        res_clear = self.client.post('/api/inventory/adjust/', {
+            'item_type': 'ingredient',
+            'item_id': stock_id,
+            'adjustment_mode': 'none',
+            'reason': 'Clear expiry date check',
+            'expiry_date': None,
+        }, format='json')
+        self.assertEqual(res_clear.status_code, 200)
+        milk_stock = IngredientStock.objects.get(pk=stock_id)
+        self.assertIsNone(milk_stock.expiry_date)
+
 
 

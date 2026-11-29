@@ -1,13 +1,89 @@
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from django.db import transaction
 from django.utils import timezone
 from inventory.models import BillOfMaterial, IngredientStock, ProductStock, StockAdjustment
 from accounts.models import AuditLog
 from pos.models import Transaction, TransactionItem, Product, PaymentRecord
 
+BEVERAGE_CATEGORY_KEYWORDS = (
+    'drink', 'beverage', 'coffee', 'espresso', 'milk tea', 'frappe', 'fruit tea', 'tea'
+)
+
 def is_cake_or_pastry_prod(product):
     cat_name = (product.category.category_name if product.category else '').strip().lower()
     return any(k in cat_name for k in ['cake', 'pastry', 'pastries'])
+
+def is_beverage_product(product):
+    cat_name = (product.category.category_name if product and product.category else '').strip().lower()
+    return any(k in cat_name for k in BEVERAGE_CATEGORY_KEYWORDS)
+
+def calculate_pos_discount_and_totals(resolved_items, discount_type='', discount_id_count=1):
+    """
+    Enforce the Philippine Senior Citizen / PWD personal-consumption discount rule:
+    20% applies strictly to at most N beverage units and at most N food/pastry/cake units
+    (highest-priced eligible units first), where N = discount_id_count (>= 1).
+    """
+    subtotal = Decimal('0.00')
+    bev_unit_prices = []
+    food_unit_prices = []
+
+    for item in resolved_items:
+        product = item['product']
+        qty = int(item['quantity'])
+        unit_price = Decimal(str(item['unit_price']))
+        if qty <= 0:
+            raise ValueError("Item quantity must be at least 1.")
+        if unit_price < Decimal('0.00'):
+            raise ValueError("Item unit price cannot be negative.")
+        subtotal += (unit_price * qty)
+
+        bucket = bev_unit_prices if is_beverage_product(product) else food_unit_prices
+        bucket.extend([unit_price] * qty)
+
+    subtotal = subtotal.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+
+    d_type_lower = str(discount_type or '').strip().lower()
+    is_senior_pwd = bool(d_type_lower and any(tok in d_type_lower for tok in ('senior', 'pwd')))
+
+    if not is_senior_pwd:
+        return {
+            'subtotal': subtotal,
+            'discount_amount': Decimal('0.00'),
+            'total': subtotal,
+            'discount_id_count': 0,
+            'beverages_discounted': 0,
+            'food_discounted': 0,
+        }
+
+    if isinstance(discount_id_count, bool):
+        raise ValueError("Number of valid Senior Citizen / PWD IDs must be at least 1.")
+    try:
+        id_count = int(discount_id_count if discount_id_count not in (None, '') else 1)
+    except (TypeError, ValueError):
+        raise ValueError("Number of valid Senior Citizen / PWD IDs must be a valid integer.")
+    if id_count < 1:
+        raise ValueError("Number of valid Senior Citizen / PWD IDs must be at least 1.")
+
+    bev_unit_prices.sort(reverse=True)
+    food_unit_prices.sort(reverse=True)
+
+    eligible_bev = bev_unit_prices[:id_count]
+    eligible_food = food_unit_prices[:id_count]
+    eligible_subtotal = sum(eligible_bev, Decimal('0.00')) + sum(eligible_food, Decimal('0.00'))
+
+    discount_amount = (eligible_subtotal * Decimal('0.20')).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+    if discount_amount > subtotal:
+        discount_amount = subtotal
+    total = (subtotal - discount_amount).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+
+    return {
+        'subtotal': subtotal,
+        'discount_amount': discount_amount,
+        'total': total,
+        'discount_id_count': id_count,
+        'beverages_discounted': len(eligible_bev),
+        'food_discounted': len(eligible_food),
+    }
 
 def is_hub_branch(branch):
     if not branch:
@@ -34,17 +110,47 @@ def convert_to_ingredient_unit(req_qty, bom_unit, ing_unit):
 convert_bom_to_ing_unit = convert_to_ingredient_unit
 
 @transaction.atomic
-def process_pos_transaction(branch, user, items_data, payment_data, subtotal, discount_type, discount_amount, total):
-    # 1. Create Transaction Record
+def process_pos_transaction(
+    branch,
+    user,
+    items_data,
+    payment_data,
+    subtotal=None,
+    discount_type='',
+    discount_amount=None,
+    total=None,
+    discount_id_count=1,
+):
+    resolved_items = []
+    for item in items_data:
+        prod_val = item.get('product') if 'product' in item else item.get('product_id')
+        product = prod_val if isinstance(prod_val, Product) else Product.objects.select_related('category').get(product_ID=prod_val)
+        resolved_items.append({
+            'product': product,
+            'quantity': int(item['quantity']),
+            'unit_price': Decimal(str(item['unit_price'])),
+        })
+
+    totals_info = calculate_pos_discount_and_totals(
+        resolved_items,
+        discount_type=discount_type,
+        discount_id_count=discount_id_count,
+    )
+    calc_subtotal = totals_info['subtotal']
+    calc_discount = totals_info['discount_amount']
+    calc_total = totals_info['total']
+
+    # 1. Create Transaction Record using server-computed totals
     txn = Transaction.objects.create(
         branch=branch,
         user=user,
-        subtotal_amount=subtotal,
+        subtotal_amount=calc_subtotal,
         discount_type=discount_type,
-        discount_amount=discount_amount,
-        total_amount=total,
+        discount_amount=calc_discount,
+        total_amount=calc_total,
         transaction_status='Completed'
     )
+    txn._discount_breakdown = totals_info
 
     is_hub = is_hub_branch(branch)
     required_bom_ingredients = {}
@@ -52,11 +158,10 @@ def process_pos_transaction(branch, user, items_data, payment_data, subtotal, di
     now = timezone.now()
 
     # 2. Process Items and Analyze Requirements
-    for item in items_data:
-        prod_val = item.get('product') if 'product' in item else item.get('product_id')
-        product = prod_val if isinstance(prod_val, Product) else Product.objects.select_related('category').get(product_ID=prod_val)
-        quantity_sold = int(item['quantity'])
-        unit_price = Decimal(str(item['unit_price']))
+    for item in resolved_items:
+        product = item['product']
+        quantity_sold = item['quantity']
+        unit_price = item['unit_price']
 
         TransactionItem.objects.create(
             transaction=txn,
@@ -159,7 +264,7 @@ def process_pos_transaction(branch, user, items_data, payment_data, subtotal, di
 
     PaymentRecord.objects.create(
         transaction=txn,
-        amount_paid=total,
+        amount_paid=calc_total,
         payment_method=pm_method,
         reference_number=ref_num if ref_num else None
     )
@@ -168,7 +273,7 @@ def process_pos_transaction(branch, user, items_data, payment_data, subtotal, di
         user=user,
         action="Sale Transaction",
         module="POS",
-        details=f"Processed TXN-{txn.transaction_ID} at {branch.name} totaling ₱{total}"
+        details=f"Processed TXN-{txn.transaction_ID} at {branch.name} totaling ₱{calc_total}"
     )
 
     return txn

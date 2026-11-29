@@ -12,38 +12,38 @@ html, body {
    Optimized for enterprise readability, figure clarity, and eye comfort
    ========================================================================== */
 
-@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@500;600&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600&display=swap');
 
 :root {
     /* --- Brand Color System --- */
     --sb-espresso-dark: #1E120D;
-    --sb-espresso: #2C1810;
-    --sb-espresso-medium: #3E2419;
+    --sb-espresso: #2C1A10;
+    --sb-espresso-medium: #3B2314;
     --sb-brown: #543425;
     --sb-brown-light: #734833;
     
     /* Warm Golds & Ambers */
     --sb-gold-deep: #B47818;
     --sb-gold-dark: #9A6312;
-    --sb-gold: #D49A3D;
+    --sb-gold: #D4942A;
     --sb-gold-hover: #BF8529;
     --sb-gold-light: #EBBF6D;
     --sb-gold-subtle: #FEF3C7;
-    --sb-gold-glow: rgba(212, 154, 61, 0.25);
+    --sb-gold-glow: rgba(212, 148, 42, 0.22);
     
     /* Soft Eye-Comfort Backgrounds */
     --sb-bg-app: #FAF7F2;
     --sb-bg-surface: #FFFFFF;
     --sb-bg-surface-elevated: #FFFDF9;
-    --sb-bg-surface-subtle: #F5EFE6;
-    --sb-border-subtle: #E8DCCB;
-    --sb-border: #E8DCCB;
-    --sb-border-focus: #D49A3D;
+    --sb-bg-surface-subtle: #F8F5F0;
+    --sb-border-subtle: rgba(59, 35, 20, 0.08);
+    --sb-border: rgba(59, 35, 20, 0.12);
+    --sb-border-focus: #D4942A;
 
     /* Typographic Colors */
     --sb-text-title: #221612;
     --sb-text-body: #4A3931;
-    --sb-text-muted: #826E65;
+    --sb-text-muted: #7C695E;
     --sb-text-inverse: #FAF7F2;
     --sb-text-subtle: rgba(250, 247, 242, 0.78);
 
@@ -65,17 +65,17 @@ html, body {
     --sb-info-text: #78350F;
 
     /* Shadows & Elevation */
-    --sb-shadow-xs: 0 1px 2px rgba(44, 24, 16, 0.04);
-    --sb-shadow-sm: 0 2px 8px -1px rgba(44, 24, 16, 0.06), 0 1px 3px rgba(44, 24, 16, 0.04);
-    --sb-shadow-md: 0 8px 20px -3px rgba(44, 24, 16, 0.08), 0 3px 6px -2px rgba(44, 24, 16, 0.04);
-    --sb-shadow-lg: 0 16px 36px -6px rgba(44, 24, 16, 0.12), 0 6px 12px -3px rgba(44, 24, 16, 0.06);
+    --sb-shadow-xs: 0 1px 2px rgba(44, 26, 16, 0.03);
+    --sb-shadow-sm: 0 2px 8px rgba(44, 26, 16, 0.04);
+    --sb-shadow-md: 0 6px 18px -2px rgba(44, 26, 16, 0.07);
+    --sb-shadow-lg: 0 16px 36px -6px rgba(44, 26, 16, 0.12), 0 6px 12px -3px rgba(44, 26, 16, 0.05);
 
     /* Radius & Motion */
     --sb-radius-sm: 8px;
-    --sb-radius-md: 12px;
-    --sb-radius-lg: 16px;
-    --sb-radius-xl: 22px;
-    --sb-transition: all 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+    --sb-radius-md: 8px;
+    --sb-radius-lg: 12px;
+    --sb-radius-xl: 16px;
+    --sb-transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 /* --- Base Resets & Global Styles --- */
@@ -84,10 +84,10 @@ html, body {
 }
 
 body {
-    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    font-family: 'Inter', 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
     background-color: var(--sb-bg-app);
     color: var(--sb-text-body);
-    font-size: 0.935rem;
+    font-size: 0.925rem;
     line-height: 1.5;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
@@ -116,7 +116,7 @@ body {
 
 /* --- Typography Helpers --- */
 h1, h2, h3, h4, h5, h6, .h1, .h2, .h3, .h4, .h5, .h6 {
-    font-family: 'Plus Jakarta Sans', sans-serif;
+    font-family: 'Inter', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     color: var(--sb-text-title);
     font-weight: 700;
     letter-spacing: -0.02em;
@@ -130,7 +130,7 @@ h1, h2, h3, h4, h5, h6, .h1, .h2, .h3, .h4, .h5, .h6 {
 
 /* Tabular Numbers for Metrics (Ensures zero misalignment & figures pop) */
 .tabular-nums, .stat-value, .metric-figure {
-    font-family: 'Plus Jakarta Sans', sans-serif;
+    font-family: 'Inter', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     font-variant-numeric: tabular-nums;
     font-feature-settings: 'tnum' 1, 'zero' 1;
     letter-spacing: -0.01em;
@@ -316,11 +316,11 @@ h1, h2, h3, h4, h5, h6, .h1, .h2, .h3, .h4, .h5, .h6 {
 }
 
 .sb-kpi-label, .kpi-label {
-    font-size: 0.76rem;
+    font-size: 0.72rem;
     font-weight: 700;
     color: #6b5e53;
     text-transform: uppercase;
-    letter-spacing: 0.04em;
+    letter-spacing: 0.05em;
     margin-bottom: 0.35rem;
     white-space: nowrap;
 }
@@ -545,18 +545,18 @@ h1, h2, h3, h4, h5, h6, .h1, .h2, .h3, .h4, .h5, .h6 {
 .table thead th {
     background-color: var(--sb-bg-surface-subtle);
     color: var(--sb-text-muted);
-    font-size: 0.775rem;
+    font-size: 0.72rem;
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.05em;
     border-bottom: 1px solid var(--sb-border-subtle);
-    padding: 12px 16px;
+    padding: 12px 14px;
     white-space: nowrap;
 }
 
 .table tbody td {
-    padding: 14px 16px;
-    border-bottom: 1px solid #F0E6D8;
+    padding: 12px 14px;
+    border-bottom: 1px solid rgba(59, 35, 20, 0.06);
     vertical-align: middle;
 }
 
@@ -567,11 +567,11 @@ h1, h2, h3, h4, h5, h6, .h1, .h2, .h3, .h4, .h5, .h6 {
 /* --- Forms & Inputs --- */
 .form-control, .form-select {
     background-color: #FFFFFF;
-    border: 1px solid var(--sb-border-subtle);
-    border-radius: var(--sb-radius-md);
+    border: 1px solid rgba(59, 35, 20, 0.14);
+    border-radius: var(--sb-radius-sm);
     color: var(--sb-text-title);
     font-size: 0.9rem;
-    padding: 0.55rem 0.85rem;
+    padding: 0.52rem 0.85rem;
     transition: var(--sb-transition);
 }
 
