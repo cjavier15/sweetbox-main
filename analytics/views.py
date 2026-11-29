@@ -266,6 +266,7 @@ class CurrentUserView(APIView):
             'role': request.user.role,
             'branch': request.user.branch.name if request.user.branch else "Headquarters",
             'branch_id': request.user.branch.branch_ID if request.user.branch else None,
+            'is_main_hub': bool(request.user.branch and request.user.branch.main_hub),
             'is_superuser': request.user.is_superuser
         })
 
@@ -890,20 +891,13 @@ class ExternalVariableView(APIView):
             if not start_date_str or not end_date_str:
                 return Response({"error": "Both start date and end date are required."}, status=status.HTTP_400_BAD_REQUEST)
 
-            # --- TASK 5: Cross-field date validation ---
-            from datetime import date as date_type
+            # Cross-field date validation (allows past, current, and advanced future dates)
             try:
-                from datetime import datetime
-                start_date = datetime.strptime(str(start_date_str), '%Y-%m-%d').date()
-                end_date = datetime.strptime(str(end_date_str), '%Y-%m-%d').date()
+                start_date = datetime.strptime(str(start_date_str).strip()[:10], '%Y-%m-%d').date()
+                end_date = datetime.strptime(str(end_date_str).strip()[:10], '%Y-%m-%d').date()
             except (ValueError, TypeError):
                 return Response({"error": "Invalid date format. Use YYYY-MM-DD."}, status=status.HTTP_400_BAD_REQUEST)
 
-            today = timezone.localdate()
-            if start_date > today:
-                return Response({"error": "Start date cannot be in the future."}, status=status.HTTP_400_BAD_REQUEST)
-            if end_date > today:
-                return Response({"error": "End date cannot be in the future."}, status=status.HTTP_400_BAD_REQUEST)
             if start_date > end_date:
                 return Response({"error": "Start date cannot be after end date."}, status=status.HTTP_400_BAD_REQUEST)
 

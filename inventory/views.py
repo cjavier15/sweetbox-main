@@ -1927,15 +1927,27 @@ class ProcessRestockView(APIView):
 class ProductTransferView(APIView):
     permission_classes = [IsAuthenticated]
 
+    @staticmethod
+    def _is_owner_or_admin(user):
+        role = getattr(user, 'role', '') or ''
+        return bool(
+            role in ['Business Owner', 'System Administrator', 'Admin', 'ADMIN']
+            or getattr(user, 'is_superuser', False)
+        )
+
+    @classmethod
+    def _can_transfer(cls, user):
+        if cls._is_owner_or_admin(user):
+            return True
+        role = getattr(user, 'role', '') or ''
+        user_branch = getattr(user, 'branch', None)
+        return bool(role == 'Branch Manager' and user_branch and user_branch.main_hub)
+
     def get(self, request):
         user = request.user
-        is_owner = (getattr(user, 'role', '') == 'Business Owner' or user.is_superuser)
-        user_branch = getattr(user, 'branch', None)
-        is_main_hub = bool(user_branch and (user_branch.main_hub or user_branch.branch_ID == 1 or 'ibaan' in user_branch.name.lower()))
-
-        if not (is_owner or is_main_hub):
+        if not self._can_transfer(user):
             return Response(
-                {"error": "Access Denied: Product transfers can only be viewed or performed by the Business Owner or Main Production Hub (Ibaan)."},
+                {"error": "Only the Business Owner and Ibaan Main Hub Manager are authorized to transfer products between branches."},
                 status=status.HTTP_403_FORBIDDEN
             )
 
@@ -1959,7 +1971,7 @@ class ProductTransferView(APIView):
         branches = [{
             "id": b.branch_ID,
             "name": b.name,
-            "is_hub": bool(b.main_hub or b.branch_ID == 1 or 'ibaan' in b.name.lower())
+            "is_hub": bool(b.main_hub)
         } for b in Branch.objects.all().order_by('branch_ID')]
 
         return Response({
@@ -1970,15 +1982,14 @@ class ProductTransferView(APIView):
     @db_transaction.atomic
     def post(self, request):
         user = request.user
-        is_owner = (getattr(user, 'role', '') == 'Business Owner' or user.is_superuser)
-        user_branch = getattr(user, 'branch', None)
-        is_main_hub = bool(user_branch and (user_branch.main_hub or user_branch.branch_ID == 1 or 'ibaan' in user_branch.name.lower()))
-
-        if not (is_owner or is_main_hub):
+        if not self._can_transfer(user):
             return Response(
-                {"error": "Access Denied: Inter-branch product transfers can only be performed by the Business Owner or Main Production Hub (Ibaan)."},
+                {"error": "Only the Business Owner and Ibaan Main Hub Manager are authorized to transfer products between branches."},
                 status=status.HTTP_403_FORBIDDEN
             )
+
+        is_owner = self._is_owner_or_admin(user)
+        user_branch = getattr(user, 'branch', None)
 
         data = request.data
         product_id = data.get('product_id')
@@ -1997,22 +2008,21 @@ class ProductTransferView(APIView):
         if qty > Decimal('50000.00'):
             return Response({"error": "Transfer quantity cannot exceed 50,000 units."}, status=status.HTTP_400_BAD_REQUEST)
 
-        # Resolve Source Branch: Must be Main Hub (Ibaan)
-        if is_main_hub and not is_owner:
+        # Resolve Source Branch: Strictly enforce Main Hub (main_hub=True)
+        if not is_owner:
             source_branch = user_branch
         elif source_branch_id:
             source_branch = Branch.objects.filter(branch_ID=source_branch_id).first()
             if not source_branch:
                 return Response({"error": "Specified source branch does not exist."}, status=status.HTTP_400_BAD_REQUEST)
-        elif user_branch and is_main_hub:
+        elif user_branch and user_branch.main_hub:
             source_branch = user_branch
         else:
-            source_branch = Branch.objects.filter(Q(main_hub=True) | Q(branch_ID=1) | Q(name__icontains='ibaan')).first()
+            source_branch = Branch.objects.filter(main_hub=True).order_by('branch_ID').first()
 
-        is_source_hub = bool(source_branch and (source_branch.main_hub or source_branch.branch_ID == 1 or 'ibaan' in source_branch.name.lower()))
-        if not is_source_hub:
+        if not (source_branch and source_branch.main_hub):
             return Response(
-                {"error": "Access Denied: Product transfers must originate from the Main Hub (Ibaan)."},
+                {"error": "Only the Business Owner and Ibaan Main Hub Manager are authorized to transfer products between branches. Source branch must be the Ibaan Main Hub."},
                 status=status.HTTP_403_FORBIDDEN
             )
 
@@ -2121,41 +2131,89 @@ class BranchProductAssignmentView(APIView):
         return bool(branch.main_hub or branch.branch_ID == 1 or 'ibaan' in branch.name.lower())
 
     def _check_permission(self, user):
-        is_owner = (getattr(user, 'role', '') in ['Business Owner', 'System Administrator', 'Admin', 'ADMIN'] or user.is_superuser)
-        user_branch = getattr(user, 'branch', None)
-        is_ibaan_mgr = bool(user_branch and self._is_hub(user_branch) and getattr(user, 'role', '') == 'Branch Manager')
-        return is_owner or is_ibaan_mgr
+        role = getattr(user, 'role', '') or ''
+        return bool(
+            role in ['Business Owner', 'System Administrator', 'Admin', 'ADMIN']
+            or getattr(user, 'is_superuser', False)
+        )
 
     def _is_cake_or_pastry(self, product):
         cat_name = (product.category.category_name if product.category else '').strip().lower()
         return any(k in cat_name for k in ['cake', 'pastry', 'pastries'])
 
+    def _ensure_product_constraint(self, branch, product):
+        is_cp = self._is_cake_or_pastry(product)
+        if not ConstraintParameter.objects.filter(branch=branch, product=product).exists():
+            ConstraintParameter.objects.create(
+                branch=branch,
+                product=product,
+                lead_time_days=2,
+                min_order_quantity=Decimal('2.00') if is_cp else Decimal('5.00'),
+                max_order_quantity=Decimal('20.00') if is_cp else Decimal('30.00'),
+                production_limit=Decimal('15.00') if is_cp else Decimal('25.00'),
+                capacity_limit=Decimal('40.00') if is_cp else Decimal('60.00'),
+            )
+
     def _provision_bom_ingredients(self, branch, product, starter_qty):
         if self._is_cake_or_pastry(product):
-            return
+            return 0
+        starter = max(Decimal('1.00'), Decimal(str(starter_qty))) if starter_qty is not None else Decimal('25.00')
         boms = list(BillOfMaterial.objects.filter(product=product).select_related('ingredient'))
+        created_count = 0
+        default_expiry = timezone.now() + timedelta(days=45)
         for bom in boms:
             ing = bom.ingredient
-            IngredientStock.objects.get_or_create(
+            unit_cost = ing.cost_per_unit or Decimal('0.00')
+            _, ing_created = IngredientStock.objects.get_or_create(
                 branch=branch,
                 ingredient=ing,
                 defaults={
-                    'quantity_available': starter_qty,
+                    'quantity_available': starter,
                     'reorder_threshold': Decimal('3.00'),
-                    'total_cost': round(starter_qty * ing.cost_per_unit, 2)
+                    'total_cost': (starter * unit_cost).quantize(Decimal('0.01')),
+                    'expiry_date': default_expiry,
+                    'batch_number': f"B{branch.branch_ID}-ING-{ing.ingredient_ID}",
                 }
             )
-            ConstraintParameter.objects.get_or_create(
-                branch=branch,
-                ingredient=ing,
-                defaults={
-                    'lead_time_days': 2,
-                    'min_order_quantity': Decimal('2.00'),
-                    'max_order_quantity': Decimal('15.00'),
-                    'production_limit': Decimal('15.00'),
-                    'capacity_limit': Decimal('50.00')
-                }
-            )
+            if ing_created:
+                created_count += 1
+            if not ConstraintParameter.objects.filter(branch=branch, ingredient=ing).exists():
+                ConstraintParameter.objects.create(
+                    branch=branch,
+                    ingredient=ing,
+                    lead_time_days=2,
+                    min_order_quantity=Decimal('2.00'),
+                    max_order_quantity=Decimal('20.00'),
+                    production_limit=Decimal('20.00'),
+                    capacity_limit=Decimal('80.00')
+                )
+        return created_count
+
+    def _assign_product_to_branch(self, branch, product, starter_ingredient_qty):
+        is_cp = self._is_cake_or_pastry(product)
+        starter = max(Decimal('1.00'), Decimal(str(starter_ingredient_qty))) if starter_ingredient_qty is not None else Decimal('25.00')
+        def_qty = Decimal('4.00') if is_cp else max(Decimal('25.00'), starter)
+        def_thresh = Decimal('2.00') if is_cp else Decimal('3.00')
+        unit_c = product.price * Decimal('0.35')
+        stock, created = ProductStock.objects.get_or_create(
+            branch=branch,
+            product=product,
+            defaults={
+                'quantity_available': def_qty,
+                'reorder_threshold': def_thresh,
+                'total_cost': (def_qty * unit_c).quantize(Decimal('0.01')),
+                'expiry_date': timezone.now() + timedelta(days=30),
+                'batch_number': f"B{branch.branch_ID}-PRD-{product.product_ID}",
+            }
+        )
+        self._ensure_product_constraint(branch, product)
+        ings_added = self._provision_bom_ingredients(branch, product, starter)
+        return stock, created, ings_added
+
+    def _unassign_product_from_branch(self, branch, product):
+        deleted_stocks, _ = ProductStock.objects.filter(branch=branch, product=product).delete()
+        ConstraintParameter.objects.filter(branch=branch, product=product).delete()
+        return deleted_stocks > 0
 
     def _cleanup_unassigned_ingredients(self, branch):
         assigned_prods = Product.objects.filter(stocks__branch=branch, is_active=True).select_related('category')
@@ -2170,7 +2228,7 @@ class BranchProductAssignmentView(APIView):
     def get(self, request):
         if not self._check_permission(request.user):
             return Response(
-                {"error": "Access Denied: Branch product assignment is restricted to Business Owner and Ibaan Hub Manager."},
+                {"error": "Access Denied: Branch product assignment is restricted to Business Owner and System Administrator."},
                 status=status.HTTP_403_FORBIDDEN
             )
 
@@ -2220,22 +2278,24 @@ class BranchProductAssignmentView(APIView):
         user = request.user
         if not self._check_permission(user):
             return Response(
-                {"error": "Access Denied: Branch product assignment is restricted to Business Owner and Ibaan Hub Manager."},
+                {"error": "Access Denied: Branch product assignment is restricted to Business Owner and System Administrator."},
                 status=status.HTTP_403_FORBIDDEN
             )
 
         data = request.data
-        action = data.get('action')
+        action = data.get('action') or ('save_catalog' if 'product_ids' in data else None)
+        try:
+            starter_ingredient_qty = Decimal(str(data.get('starter_ingredient_qty', '25.00')))
+            if starter_ingredient_qty <= 0:
+                starter_ingredient_qty = Decimal('25.00')
+        except Exception:
+            starter_ingredient_qty = Decimal('25.00')
 
         if action == 'toggle_product':
             branch_id = data.get('branch_id')
             product_id = data.get('product_id')
             assigned_raw = data.get('assigned')
             force = bool(data.get('force', False))
-            try:
-                starter_ingredient_qty = Decimal(str(data.get('starter_ingredient_qty', '8.00')))
-            except Exception:
-                starter_ingredient_qty = Decimal('8.00')
 
             if not branch_id or not product_id:
                 return Response({"error": "branch_id and product_id are required."}, status=status.HTTP_400_BAD_REQUEST)
@@ -2258,35 +2318,27 @@ class BranchProductAssignmentView(APIView):
                 should_assign = str(assigned_raw).strip().lower() not in ['false', '0', 'no', 'off']
 
             if should_assign:
-                if not stock:
-                    is_cp = self._is_cake_or_pastry(product)
-                    def_qty = Decimal('4.00') if is_cp else Decimal('6.00')
-                    def_thresh = Decimal('2.00') if is_cp else Decimal('3.00')
-                    unit_c = product.cost_price or (product.price * Decimal('0.60'))
-                    stock = ProductStock.objects.create(
-                        branch=branch,
-                        product=product,
-                        quantity_available=def_qty,
-                        reorder_threshold=def_thresh,
-                        total_cost=round(def_qty * unit_c, 2)
-                    )
-                # Auto-provision BOM ingredients if Made-to-Order meal or drink
-                self._provision_bom_ingredients(branch, product, starter_ingredient_qty)
+                stock, created, ings_added = self._assign_product_to_branch(branch, product, starter_ingredient_qty)
 
                 AuditLog.objects.create(
                     user=user,
                     action="Assign Product",
                     module="Branch Product Assignment",
-                    details=f"Assigned '{product.product_name}' to {branch.name}."
+                    details=f"Assigned '{product.product_name}' to {branch.name} (+{ings_added} BOM ingredient(s) initialized)."
                 )
                 return Response({
-                    "message": f"Successfully assigned '{product.product_name}' to {branch.name}.",
+                    "message": f"Assigned '{product.product_name}' to {branch.name} ({ings_added} BOM ingredient(s) initialized).",
                     "assigned": True,
+                    "assigned_count": 1 if created else 0,
+                    "removed_count": 0,
+                    "ingredients_initialized": ings_added,
                     "branch_id": branch.branch_ID,
                     "product_id": product.product_ID,
-                    "quantity_available": float(stock.quantity_available)
+                    "quantity_available": float(stock.quantity_available),
+                    "reorder_threshold": float(stock.reorder_threshold),
                 }, status=status.HTTP_200_OK)
             else:
+                removed = False
                 if stock:
                     if stock.quantity_available > 0 and not force:
                         return Response({
@@ -2294,8 +2346,7 @@ class BranchProductAssignmentView(APIView):
                             "requires_force": True,
                             "current_quantity": float(stock.quantity_available)
                         }, status=status.HTTP_400_BAD_REQUEST)
-                    stock.delete()
-                # Clean up any orphaned BOM raw ingredients
+                    removed = self._unassign_product_from_branch(branch, product)
                 self._cleanup_unassigned_ingredients(branch)
 
                 AuditLog.objects.create(
@@ -2305,11 +2356,80 @@ class BranchProductAssignmentView(APIView):
                     details=f"Unassigned '{product.product_name}' from {branch.name}."
                 )
                 return Response({
-                    "message": f"Successfully unassigned '{product.product_name}' from {branch.name}.",
+                    "message": f"Removed '{product.product_name}' from {branch.name} POS catalog.",
                     "assigned": False,
+                    "assigned_count": 0,
+                    "removed_count": 1 if removed else 0,
+                    "ingredients_initialized": 0,
                     "branch_id": branch.branch_ID,
                     "product_id": product.product_ID
                 }, status=status.HTTP_200_OK)
+
+        elif action == 'save_catalog':
+            branch_id = data.get('branch_id')
+            selected_ids_raw = data.get('product_ids')
+            if not branch_id:
+                return Response({"error": "branch_id is required."}, status=status.HTTP_400_BAD_REQUEST)
+            if not isinstance(selected_ids_raw, list):
+                return Response({"error": "product_ids must be a list of product IDs."}, status=status.HTTP_400_BAD_REQUEST)
+
+            branch = Branch.objects.filter(branch_ID=branch_id).first()
+            if not branch:
+                return Response({"error": "Branch does not exist."}, status=status.HTTP_404_NOT_FOUND)
+            if self._is_hub(branch):
+                return Response({"error": "Ibaan (Main Hub) carries all catalog products by default and cannot be unassigned."}, status=status.HTTP_400_BAD_REQUEST)
+
+            try:
+                selected_ids = {int(pid) for pid in selected_ids_raw}
+            except (TypeError, ValueError):
+                return Response({"error": "product_ids must contain valid integers."}, status=status.HTTP_400_BAD_REQUEST)
+
+            all_active_products = {
+                p.product_ID: p
+                for p in Product.objects.filter(is_active=True).select_related('category')
+            }
+            existing_ids = set(
+                ProductStock.objects.select_for_update()
+                .filter(branch=branch)
+                .values_list('product_id', flat=True)
+            )
+
+            to_assign_ids = [pid for pid in selected_ids if pid in all_active_products]
+            to_remove_ids = [pid for pid in (existing_ids - selected_ids) if pid in all_active_products]
+
+            assigned_count = 0
+            removed_count = 0
+            ingredients_initialized = 0
+
+            for pid in to_assign_ids:
+                _, created, ings_added = self._assign_product_to_branch(branch, all_active_products[pid], starter_ingredient_qty)
+                if created:
+                    assigned_count += 1
+                ingredients_initialized += ings_added
+
+            for pid in to_remove_ids:
+                if self._unassign_product_from_branch(branch, all_active_products[pid]):
+                    removed_count += 1
+
+            if removed_count > 0:
+                self._cleanup_unassigned_ingredients(branch)
+
+            total_assigned = ProductStock.objects.filter(branch=branch).count()
+            AuditLog.objects.create(
+                user=user,
+                action="Sync Branch Catalog",
+                module="Branch Product Assignment",
+                details=f"Synced {branch.name} catalog: +{assigned_count} product(s) assigned, -{removed_count} removed, {ingredients_initialized} BOM ingredient(s) initialized (Total active: {total_assigned})."
+            )
+
+            return Response({
+                "message": f"Saved {branch.name} catalog: {assigned_count} assigned, {removed_count} removed, {ingredients_initialized} BOM ingredient(s) initialized.",
+                "branch_id": branch.branch_ID,
+                "assigned_count": assigned_count,
+                "removed_count": removed_count,
+                "ingredients_initialized": ingredients_initialized,
+                "total_assigned": total_assigned,
+            }, status=status.HTTP_200_OK)
 
         elif action == 'assign_category':
             category_id = data.get('category_id')
@@ -2322,10 +2442,6 @@ class BranchProductAssignmentView(APIView):
             else:
                 assigned = str(assigned_raw).strip().lower() not in ['false', '0', 'no', 'off']
             force = bool(data.get('force', False))
-            try:
-                starter_ingredient_qty = Decimal(str(data.get('starter_ingredient_qty', '8.00')))
-            except Exception:
-                starter_ingredient_qty = Decimal('8.00')
 
             if not category_id:
                 return Response({"error": "category_id is required."}, status=status.HTTP_400_BAD_REQUEST)
@@ -2345,48 +2461,41 @@ class BranchProductAssignmentView(APIView):
             if not target_branches:
                 return Response({"error": "No valid satellite branches selected."}, status=status.HTTP_400_BAD_REQUEST)
 
-            count = 0
+            assigned_count = 0
+            removed_count = 0
+            ingredients_initialized = 0
             for branch in target_branches:
                 for prod in products:
                     if assigned:
-                        is_cp = self._is_cake_or_pastry(prod)
-                        def_qty = Decimal('4.00') if is_cp else Decimal('6.00')
-                        def_thresh = Decimal('2.00') if is_cp else Decimal('3.00')
-                        unit_c = prod.cost_price or (prod.price * Decimal('0.60'))
-                        _, created = ProductStock.objects.get_or_create(
-                            branch=branch,
-                            product=prod,
-                            defaults={
-                                'quantity_available': def_qty,
-                                'reorder_threshold': def_thresh,
-                                'total_cost': round(def_qty * unit_c, 2)
-                            }
-                        )
+                        _, created, ings_added = self._assign_product_to_branch(branch, prod, starter_ingredient_qty)
                         if created:
-                            count += 1
-                        self._provision_bom_ingredients(branch, prod, starter_ingredient_qty)
+                            assigned_count += 1
+                        ingredients_initialized += ings_added
                     else:
-                        stock = ProductStock.objects.filter(branch=branch, product=prod).first()
-                        if stock:
-                            if stock.quantity_available == 0 or force:
-                                stock.delete()
-                                count += 1
+                        stock = ProductStock.objects.select_for_update().filter(branch=branch, product=prod).first()
+                        if stock and (stock.quantity_available == 0 or force):
+                            if self._unassign_product_from_branch(branch, prod):
+                                removed_count += 1
                 if not assigned:
                     self._cleanup_unassigned_ingredients(branch)
 
+            count = assigned_count if assigned else removed_count
             action_label = "assigned" if assigned else "unassigned"
             AuditLog.objects.create(
                 user=user,
                 action="Bulk Category Assignment",
                 module="Branch Product Assignment",
-                details=f"Bulk {action_label} category '{category.category_name}' ({len(products)} products) for {len(target_branches)} branch(es)."
+                details=f"Bulk {action_label} category '{category.category_name}' ({len(products)} products) for {len(target_branches)} branch(es): {assigned_count} assigned, {removed_count} removed, {ingredients_initialized} BOM ingredient(s) initialized."
             )
 
             return Response({
-                "message": f"Successfully {action_label} category '{category.category_name}' across {len(target_branches)} branch(es) ({count} stock records updated).",
+                "message": f"Successfully {action_label} category '{category.category_name}': {assigned_count} assigned, {removed_count} removed, {ingredients_initialized} BOM ingredient(s) initialized.",
                 "category_id": category.category_ID,
                 "assigned": assigned,
-                "records_affected": count
+                "records_affected": count,
+                "assigned_count": assigned_count,
+                "removed_count": removed_count,
+                "ingredients_initialized": ingredients_initialized,
             }, status=status.HTTP_200_OK)
 
         elif action == 'apply_hub_spoke_default':
@@ -2403,6 +2512,7 @@ class BranchProductAssignmentView(APIView):
                     product=prod,
                     defaults={'quantity_available': Decimal('20.00'), 'reorder_threshold': Decimal('5.00')}
                 )
+                self._ensure_product_constraint(hub, prod)
                 if created:
                     hub_count += 1
 
@@ -2428,7 +2538,7 @@ class BranchProductAssignmentView(APIView):
                 non_cp_stocks = ProductStock.objects.filter(branch=sat).select_related('product__category')
                 for ps in non_cp_stocks:
                     if not is_cp(ps.product):
-                        ps.delete()
+                        self._unassign_product_from_branch(sat, ps.product)
                         satellite_removed += 1
 
                 # Ensure all Cake & Pastry products exist
@@ -2438,6 +2548,7 @@ class BranchProductAssignmentView(APIView):
                         product=prod,
                         defaults={'quantity_available': Decimal('10.00'), 'reorder_threshold': Decimal('5.00')}
                     )
+                    self._ensure_product_constraint(sat, prod)
                     if created:
                         satellite_assigned += 1
 
@@ -2456,7 +2567,7 @@ class BranchProductAssignmentView(APIView):
             }, status=status.HTTP_200_OK)
 
         else:
-            return Response({"error": f"Unknown action '{action}'. Valid actions: toggle_product, assign_category, apply_hub_spoke_default."}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({"error": f"Unknown action '{action}'. Valid actions: toggle_product, save_catalog, assign_category, apply_hub_spoke_default."}, status=status.HTTP_400_BAD_REQUEST)
 
 
 class UpdateConstraintParameterView(APIView):

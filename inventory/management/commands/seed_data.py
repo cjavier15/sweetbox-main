@@ -266,16 +266,21 @@ class Command(BaseCommand):
 
         ibaan_mto = curated_mto_pool[:28]
         pg_mto = curated_mto_pool[:24]
+        sj_mto = list(mto_products)
 
         # Identify ingredients required for Padre Garcia's 24 MTO items
         pg_mto_ids = [p.product_ID for p in pg_mto]
         pg_ing_ids = set(BillOfMaterial.objects.filter(product_id__in=pg_mto_ids).values_list('ingredient_id', flat=True))
         pg_ingredients = [ing for ing in ingredients.values() if ing.ingredient_ID in pg_ing_ids]
 
+        # Identify ingredients required for San Jose's Food & Drink MTO items (excludes Ibaan-only cake ingredients)
+        sj_mto_ids = [p.product_ID for p in sj_mto]
+        sj_ing_ids = set(BillOfMaterial.objects.filter(product_id__in=sj_mto_ids).values_list('ingredient_id', flat=True))
+        sj_ingredients = [ing for ing in ingredients.values() if ing.ingredient_ID in sj_ing_ids]
+
         # 3.3 Seed Raw Materials (IngredientStock & ConstraintParameter)
-        # Ibaan has all 58 ingredients: 2 out of stock (0.00), 4 critical (1.00-2.00), 6 low (3.00-5.00), rest healthy (6.00-16.00)
-        # Padre Garcia has ~22-33 ingredients: 2 out of stock (0.00), 3 critical (0.50-1.00), 4 low (2.00-3.00), rest healthy (4.00-10.00)
-        # Satellites have 0 ingredient stock.
+        # Ibaan has all 80 ingredients; Padre Garcia has its 24-MTO BOM ingredients; San Jose has all Food & Drink BOM ingredients.
+        # Other satellites have 0 ingredient stock.
         ing_stocks_to_create = []
         constraint_params_to_create = []
 
@@ -357,9 +362,34 @@ class Command(BaseCommand):
                 capacity_limit=Decimal('80.00')
             ))
 
+        # San Jose Ingredients (BOM ingredients for all assigned Food & Drink items, healthy stock > threshold)
+        for idx, ing_obj in enumerate(sj_ingredients):
+            thresh = Decimal('3.00')
+            qty = Decimal(str(random.randint(12, 24)))
+            exp = now + timedelta(days=random.choice([30, 45, 60, 90]))
+            cost_total = round(qty * ing_obj.cost_per_unit, 2)
+            ing_stocks_to_create.append(IngredientStock(
+                branch=branches['San Jose'],
+                ingredient=ing_obj,
+                quantity_available=qty,
+                reorder_threshold=thresh,
+                total_cost=cost_total,
+                expiry_date=exp,
+                batch_number=f"SJ-ING-{300 + idx}"
+            ))
+            constraint_params_to_create.append(ConstraintParameter(
+                branch=branches['San Jose'],
+                ingredient=ing_obj,
+                lead_time_days=2,
+                min_order_quantity=Decimal('2.00'),
+                max_order_quantity=Decimal('25.00'),
+                production_limit=Decimal('25.00'),
+                capacity_limit=Decimal('80.00')
+            ))
+
         IngredientStock.objects.bulk_create(ing_stocks_to_create, batch_size=1000)
         ConstraintParameter.objects.bulk_create(constraint_params_to_create, batch_size=1000)
-        self.stdout.write(f"Seeded {len(ing_stocks_to_create)} IngredientStock records ({len(all_ings_list)} at Ibaan, {len(pg_ingredients)} at Padre Garcia, 0 at satellites).")
+        self.stdout.write(f"Seeded {len(ing_stocks_to_create)} IngredientStock records ({len(all_ings_list)} at Ibaan, {len(pg_ingredients)} at Padre Garcia, {len(sj_ingredients)} at San Jose, 0 at other satellites).")
 
         # 3.4 Seed ProductStock Across All 7 Branches
         prod_stocks_to_create = []
@@ -377,6 +407,8 @@ class Command(BaseCommand):
                 b_catalog.extend(ibaan_mto) # 60 + 28 = 88
             elif b_name == 'Padre Garcia':
                 b_catalog.extend(pg_mto)    # 60 + 24 = 84
+            elif b_name == 'San Jose':
+                b_catalog.extend(sj_mto)    # 60 + all Foods & Drinks
             # All other satellites remain strictly at 60
 
             branch_assigned_catalogs[b_obj.branch_ID] = b_catalog
@@ -409,12 +441,19 @@ class Command(BaseCommand):
                     batch_number=f"PRD-{b_obj.branch_ID}-{idx+1}"
                 ))
 
-            # Seed Meals & Beverages if Ibaan or Padre Garcia:
-            # 25% out of stock (0.00), 25% low (1.00-2.00), 50% in stock (3.00-8.00)
-            b_mto = ibaan_mto if b_obj.main_hub else (pg_mto if b_name == 'Padre Garcia' else [])
+            # Seed Meals & Beverages for Ibaan, Padre Garcia, and San Jose
+            if b_obj.main_hub:
+                b_mto = ibaan_mto
+            elif b_name == 'Padre Garcia':
+                b_mto = pg_mto
+            elif b_name == 'San Jose':
+                b_mto = sj_mto
+            else:
+                b_mto = []
+
             mto_count = len(b_mto)
-            oos_count = mto_count // 4
-            low_count = mto_count // 4
+            oos_count = 0 if b_name == 'San Jose' else (mto_count // 4)
+            low_count = 0 if b_name == 'San Jose' else (mto_count // 4)
 
             for idx, p in enumerate(b_mto):
                 unit_c = bom_cost_map.get(p.product_ID, p.price * Decimal('0.35'))
@@ -423,6 +462,8 @@ class Command(BaseCommand):
                     qty = Decimal('0.00')
                 elif idx < (oos_count + low_count):
                     qty = Decimal(str(random.choice([1.00, 2.00])))
+                elif b_name == 'San Jose':
+                    qty = Decimal(str(random.randint(15, 25)))
                 else:
                     qty = Decimal(str(random.randint(3, 8)))
 
@@ -438,7 +479,7 @@ class Command(BaseCommand):
                 ))
 
         ProductStock.objects.bulk_create(prod_stocks_to_create, batch_size=1000)
-        self.stdout.write(f"Seeded {len(prod_stocks_to_create)} ProductStock records across 7 branches (88 at Ibaan, 84 at Padre Garcia, 60 at each of 5 satellites).")
+        self.stdout.write(f"Seeded {len(prod_stocks_to_create)} ProductStock records across 7 branches (Ibaan: {60 + len(ibaan_mto)}, Padre Garcia: {60 + len(pg_mto)}, San Jose: {60 + len(sj_mto)}, others: 60).")
 
         # -----------------------------------------------------------------
         # 4. 180-Day Sales Telemetry Strictly Within Branch Catalogs

@@ -68,6 +68,36 @@ class AnalyticsTests(TestCase):
         res_del = self.client.delete(f'/api/analytics/external-variables/{ev.variable_ID}/')
         self.assertEqual(res_del.status_code, 200)
 
+    def test_external_variables_allows_advanced_future_dates_and_rejects_reversed(self):
+        """AI context variables must allow advanced future date ranges (e.g. Christmas/upcoming events) while rejecting start_date > end_date."""
+        from datetime import timedelta
+        from django.utils import timezone
+
+        self.client.force_authenticate(user=self.owner)
+        today = timezone.localdate()
+        future_start = (today + timedelta(days=25)).strftime('%Y-%m-%d')
+        future_end = (today + timedelta(days=35)).strftime('%Y-%m-%d')
+
+        res_future = self.client.post('/api/analytics/external-variables/', {
+            'name': 'Christmas Rush 2026',
+            'variable_type': 'Holiday',
+            'start_date': future_start,
+            'end_date': future_end,
+            'impact_level': 'High'
+        }, format='json')
+        self.assertEqual(res_future.status_code, 201)
+        self.assertTrue(ExternalVariable.objects.filter(name='Christmas Rush 2026').exists())
+
+        res_reversed = self.client.post('/api/analytics/external-variables/', {
+            'name': 'Invalid Range Event',
+            'variable_type': 'Holiday',
+            'start_date': future_end,
+            'end_date': future_start,
+            'impact_level': 'Medium'
+        }, format='json')
+        self.assertEqual(res_reversed.status_code, 400)
+        self.assertIn('Start date cannot be after end date', res_reversed.data.get('error', ''))
+
     def test_run_etl_pipeline_owner_only(self):
         # Staff denied
         self.client.force_authenticate(user=self.staff)

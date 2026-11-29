@@ -284,3 +284,77 @@ class POSTransactionTests(TestCase):
         }, format='json')
         self.assertEqual(bad_res.status_code, 400)
 
+    def test_san_jose_mto_foods_and_drinks_bom_availability_and_checkout_deduction(self):
+        """
+        San Jose (main_hub=False) POS shows assigned Foods & Drinks with servings computed from
+        San Jose's non-expired IngredientStock, and checkout deducts San Jose ingredients (not Ibaan Hub's)
+        while pre-made cakes deduct San Jose ProductStock.
+        """
+        from datetime import timedelta
+        from django.utils import timezone
+
+        hub = Branch.objects.create(name="Ibaan (Main Hub)", address="Ibaan Batangas", main_hub=True)
+        san_jose = Branch.objects.create(name="San Jose", address="San Jose Batangas", main_hub=False)
+        sj_staff = User.objects.create(
+            name="SJ Cashier", email="sj_cashier@sweetbox.ph", role="Staff", branch=san_jose, is_active=True
+        )
+
+        cake_cat = ProductCategory.objects.create(category_name="Decorated Cakes")
+        bev_cat = ProductCategory.objects.create(category_name="Milk Tea")
+        meal_cat = ProductCategory.objects.create(category_name="Rice Meals")
+
+        cake = Product.objects.create(category=cake_cat, product_name="Bento Vanilla Cake", price=Decimal('350.00'), is_active=True)
+        milk_tea = Product.objects.create(category=bev_cat, product_name="Wintermelon Milk Tea (16oz)", price=Decimal('110.00'), is_active=True)
+        tapsilog = Product.objects.create(category=meal_cat, product_name="Beef Tapa Rice Meal", price=Decimal('165.00'), is_active=True)
+
+        tea_leaves = Ingredient.objects.create(ingredient_name="Assam Tea", measurement_unit="kg", cost_per_unit=Decimal('400.00'))
+        beef = Ingredient.objects.create(ingredient_name="Marinated Beef", measurement_unit="kg", cost_per_unit=Decimal('380.00'))
+        BillOfMaterial.objects.create(product=milk_tea, ingredient=tea_leaves, quantity_required=Decimal('50.00'), measurement_unit="g")
+        BillOfMaterial.objects.create(product=tapsilog, ingredient=beef, quantity_required=Decimal('200.00'), measurement_unit="g")
+
+        future_exp = timezone.now() + timedelta(days=30)
+        # Seed BOTH Hub and San Jose with distinct IngredientStock quantities
+        hub_tea = IngredientStock.objects.create(branch=hub, ingredient=tea_leaves, quantity_available=Decimal('10.00'), expiry_date=future_exp)
+        hub_beef = IngredientStock.objects.create(branch=hub, ingredient=beef, quantity_available=Decimal('10.00'), expiry_date=future_exp)
+
+        # San Jose: 0.50 kg tea = 10 servings @ 50g; 0.80 kg beef = 4 servings @ 200g
+        sj_tea = IngredientStock.objects.create(branch=san_jose, ingredient=tea_leaves, quantity_available=Decimal('0.50'), expiry_date=future_exp)
+        sj_beef = IngredientStock.objects.create(branch=san_jose, ingredient=beef, quantity_available=Decimal('0.80'), expiry_date=future_exp)
+
+        sj_cake_ps = ProductStock.objects.create(branch=san_jose, product=cake, quantity_available=Decimal('6.00'))
+        ProductStock.objects.create(branch=san_jose, product=milk_tea, quantity_available=Decimal('25.00'))
+        ProductStock.objects.create(branch=san_jose, product=tapsilog, quantity_available=Decimal('25.00'))
+
+        self.client.force_authenticate(user=sj_staff)
+        prod_res = self.client.get('/api/pos/products/')
+        self.assertEqual(prod_res.status_code, 200)
+        avail_map = {p['product_ID']: p['quantity_available'] for p in prod_res.data}
+        self.assertEqual(avail_map[cake.product_ID], 6)
+        self.assertEqual(avail_map[milk_tea.product_ID], 10)
+        self.assertEqual(avail_map[tapsilog.product_ID], 4)
+
+        # Checkout 2 Milk Teas, 1 Beef Tapa Meal, and 1 Cake at San Jose
+        chk_res = self.client.post('/api/pos/checkout/', {
+            'items': [
+                {'product_id': milk_tea.product_ID, 'quantity': 2, 'unit_price': 110.00},
+                {'product_id': tapsilog.product_ID, 'quantity': 1, 'unit_price': 165.00},
+                {'product_id': cake.product_ID, 'quantity': 1, 'unit_price': 350.00},
+            ],
+            'payment_method': 'Cash'
+        }, format='json')
+        self.assertEqual(chk_res.status_code, 201)
+
+        sj_tea.refresh_from_db()
+        sj_beef.refresh_from_db()
+        sj_cake_ps.refresh_from_db()
+        hub_tea.refresh_from_db()
+        hub_beef.refresh_from_db()
+
+        self.assertEqual(sj_tea.quantity_available, Decimal('0.40'))   # 0.50 - 2*0.05
+        self.assertEqual(sj_beef.quantity_available, Decimal('0.60'))  # 0.80 - 0.20
+        self.assertEqual(sj_cake_ps.quantity_available, Decimal('5.00'))
+        # Ibaan Hub remains completely untouched
+        self.assertEqual(hub_tea.quantity_available, Decimal('10.00'))
+        self.assertEqual(hub_beef.quantity_available, Decimal('10.00'))
+
+

@@ -13,24 +13,36 @@
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
     
     <!-- Bootstrap & Sweet Box Theme -->
+    <script>
+        (function() {
+            try {
+                var theme = localStorage.getItem('sb_theme') === 'dark' ? 'dark' : 'light';
+                document.documentElement.setAttribute('data-theme', theme);
+                document.documentElement.setAttribute('data-bs-theme', theme);
+            } catch (e) {}
+        })();
+    </script>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
     <link href="{% static 'css/bootstrap.min.css' %}" rel="stylesheet">
-    <link href="{% static 'css/style.css' %}" rel="stylesheet">
+    <link href="{% static 'css/style.css' %}?v=20261129c" rel="stylesheet">
     <script src="{% static 'js/chart.js' %}"></script>
     <script src="{% static 'js/axios.min.js' %}"></script>
 </head>
-<body class="d-flex flex-column min-vh-100" style="background-color: var(--sb-bg-app);">
+<body class="d-flex flex-column min-vh-100" style="background-color: var(--bg-canvas, #F5F6F8);">
 
     <!-- Mobile/Tablet Top Header Bar (< 1200px or < 560px height) -->
-    <nav class="navbar navbar-dark sb-mobile-header d-xl-none px-3 shadow-sm sticky-top" style="z-index: 1030; height: 52px; padding: 0 12px; background: linear-gradient(180deg, var(--sb-espresso-dark) 0%, var(--sb-espresso) 100%);">
+    <nav class="navbar navbar-dark sb-mobile-header d-xl-none px-3 shadow-sm sticky-top" style="z-index: 1030; height: 52px; padding: 0 12px; background-color: #241914; border-bottom: 1px solid #362720;">
         <div class="d-flex align-items-center gap-2 flex-grow-1 overflow-hidden me-2">
-            <img src="{% static 'images/sweetbox_logo.png' %}" alt="Sweet Box Logo" class="rounded-circle shadow-sm flex-shrink-0" style="width: 34px; height: 34px; object-fit: cover; border: 2px solid rgba(255,255,255,0.2);">
+            <img src="{% static 'images/sweetbox_logo.png' %}" alt="Sweet Box Logo" class="rounded-circle shadow-sm flex-shrink-0" style="width: 34px; height: 34px; object-fit: cover; border: 1.5px solid rgba(255,255,255,0.22);">
             <div class="text-truncate">
-                <span class="navbar-brand fw-bold text-gold mb-0 fs-6 text-truncate d-block">Sweet Box</span>
-                <span id="mobile-top-user" class="text-white-50 d-block text-truncate" style="font-size: 0.7rem; line-height: 1.1;">Enterprise Hub</span>
+                <span class="navbar-brand fw-bold sb-brand-title mb-0 fs-6 text-truncate d-block" style="color: #FFFFFF;">Sweet Box</span>
+                <span id="mobile-top-user" class="d-block text-truncate" style="font-size: 0.7rem; line-height: 1.1; color: #EAE2DC;">Enterprise Hub</span>
             </div>
         </div>
         <div class="d-flex align-items-center gap-2 flex-shrink-0">
+            <button type="button" class="btn sb-mobile-theme-btn" id="mobile-theme-toggle-btn" onclick="toggleTheme()" title="Toggle Dark Mode" aria-label="Toggle Dark Mode">
+                <i class="fas fa-moon"></i>
+            </button>
             <button class="navbar-toggler border-0 p-1" type="button" data-bs-toggle="offcanvas" data-bs-target="#sidebarMenu" aria-controls="sidebarMenu" aria-label="Toggle navigation">
                 <span class="navbar-toggler-icon"></span>
             </button>
@@ -39,20 +51,20 @@
 
     <div class="d-flex flex-grow-1">
         <!-- Persistent Offcanvas Sidebar (Offcanvas < 1200px or < 560px height) -->
-        <div class="offcanvas-xl offcanvas-start sb-sidebar text-white shadow" tabindex="-1" id="sidebarMenu">
-            <div class="offcanvas-header d-xl-none border-bottom border-secondary">
+        <div class="offcanvas-xl offcanvas-start sb-sidebar shadow" tabindex="-1" id="sidebarMenu" style="background-color: #241914; color: #CFC4BC; --bs-offcanvas-bg: #241914; --bs-offcanvas-color: #CFC4BC;">
+            <div class="offcanvas-header d-xl-none" style="background-color: #241914; border-bottom: 1px solid #362720;">
                 <div class="d-flex align-items-center gap-2">
-                    <img src="{% static 'images/sweetbox_logo.png' %}" alt="Sweet Box Logo" class="rounded-circle shadow-sm flex-shrink-0" style="width: 34px; height: 34px; object-fit: cover; border: 2px solid rgba(255,255,255,0.2);">
-                    <h5 class="offcanvas-title text-gold fw-bold mb-0">Sweet Box</h5>
+                    <img src="{% static 'images/sweetbox_logo.png' %}" alt="Sweet Box Logo" class="rounded-circle shadow-sm flex-shrink-0" style="width: 34px; height: 34px; object-fit: cover; border: 1.5px solid rgba(255,255,255,0.22);">
+                    <h5 class="offcanvas-title sb-brand-title fw-bold mb-0" style="color: #FFFFFF;">Sweet Box</h5>
                 </div>
                 <button type="button" class="btn-close btn-close-white" data-bs-dismiss="offcanvas" aria-label="Close" onclick="document.getElementById('sidebarMenu').classList.remove('show');"></button>
             </div>
             
-            <div class="d-none d-xl-flex align-items-center gap-3 p-4 sb-brand-header">
-                <img src="{% static 'images/sweetbox_logo.png' %}" alt="Sweet Box Logo" class="rounded-circle shadow-sm flex-shrink-0" style="width: 34px; height: 34px; object-fit: cover; border: 2px solid rgba(255,255,255,0.2);">
+            <div class="d-none d-xl-flex align-items-center gap-3 p-4 sb-brand-header" style="border-bottom: 1px solid #362720;">
+                <img src="{% static 'images/sweetbox_logo.png' %}" alt="Sweet Box Logo" class="rounded-circle shadow-sm flex-shrink-0" style="width: 36px; height: 36px; object-fit: cover; border: 1.5px solid rgba(200, 146, 74, 0.45);">
                 <div class="min-w-0">
-                    <h4 class="fw-bold text-gold mb-0">Sweet Box</h4>
-                    <small class="text-light opacity-75" id="user-profile-display" style="font-size: 0.78rem;">Loading User...</small>
+                    <h4 class="fw-bold sb-brand-title mb-1" style="font-size: 1.15rem; color: #FFFFFF;">Sweet Box</h4>
+                    <small id="user-profile-display" class="sb-user-name" style="font-size: 0.76rem; color: #EAE2DC;">Loading User...</small>
                 </div>
             </div>
 
@@ -105,8 +117,15 @@
                     </li>
                 </ul>
                 
-                <div class="mt-4 border-top border-secondary pt-3">
-                    <button class="btn btn-outline-light w-100 d-flex align-items-center justify-content-center gap-2" onclick="logout()" style="border-color: rgba(250, 247, 242, 0.25);">
+                <div class="mt-4 pt-3 sb-sidebar-footer" style="border-top: 1px solid rgba(255, 255, 255, 0.12);">
+                    <button type="button" class="btn sb-theme-toggle-btn w-100 d-flex align-items-center justify-content-between px-3 py-2 mb-2" id="theme-toggle-btn" onclick="toggleTheme()" aria-label="Toggle color theme">
+                        <span class="d-flex align-items-center gap-2">
+                            <i class="fas fa-moon" id="theme-toggle-icon" style="color: #F3C98B;"></i>
+                            <span id="theme-toggle-label">Dark Mode</span>
+                        </span>
+                        <span class="sb-theme-pill" id="theme-toggle-state">Off</span>
+                    </button>
+                    <button class="btn sb-logout-btn w-100 d-flex align-items-center justify-content-center gap-2" onclick="logout()">
                         <i class="fas fa-arrow-right-from-bracket"></i> Logout
                     </button>
                 </div>
@@ -114,7 +133,7 @@
         </div>
 
         <!-- Dynamic Module Injector -->
-        <main class="flex-grow-1 p-2 p-sm-3 p-md-4 overflow-auto sb-main-content sb-main-wrapper" style="background-color: var(--sb-bg-app);">
+        <main class="flex-grow-1 p-2 p-sm-3 p-md-4 overflow-auto sb-main-content sb-main-wrapper" style="background-color: var(--bg-canvas, #F5F6F8); padding-bottom: 84px;">
             {% block content %}{% endblock %}
         </main>
     </div>
@@ -138,43 +157,43 @@
         <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-lg modal-fullscreen-sm-down">
             <div class="modal-content border-0 shadow-lg" style="border-radius: var(--sb-radius-lg); overflow: hidden;">
                 <!-- Header -->
-                <div class="modal-header py-3 px-4 text-white" style="background: linear-gradient(135deg, var(--sb-espresso-dark) 0%, var(--sb-espresso) 100%); border-bottom: 2px solid var(--sb-gold);">
+                <div class="modal-header py-3 px-4" style="background: var(--bg-subtle); border-bottom: 1px solid var(--border-subtle);">
                     <div class="d-flex align-items-center gap-3">
-                        <div class="sb-brand-logo" style="width: 38px; height: 38px; font-size: 1.1rem; background: rgba(212, 154, 61, 0.2); border: 1.5px solid var(--sb-gold);"><i class="fas fa-robot text-gold"></i></div>
+                        <div class="sb-brand-logo" style="width: 38px; height: 38px; font-size: 1.05rem; background: var(--bg-surface); border: 1px solid var(--border-subtle);"><i class="fas fa-robot" style="color: var(--text-secondary);"></i></div>
                         <div>
                             <div class="d-flex align-items-center gap-2">
-                                <h5 class="modal-title fw-bold text-gold mb-0 fs-6" id="chatbotModalLabel">Sweet Box AI Executive Analyst</h5>
-                                <span class="badge" style="background: rgba(212, 154, 61, 0.2); color: var(--sb-gold-light); font-size: 0.65rem; border: 1px solid rgba(212, 154, 61, 0.35);">Owner Exclusive</span>
+                                <h5 class="modal-title fw-bold mb-0 fs-6" style="color: var(--text-primary);" id="chatbotModalLabel">Sweet Box AI Executive Analyst</h5>
+                                <span class="badge badge-sb-neutral" style="font-size: 0.65rem;">Owner Exclusive</span>
                             </div>
-                            <small class="text-white-50" style="font-size: 0.75rem;">Grounded strictly in historical sales telemetry & active local events</small>
+                            <small style="font-size: 0.75rem; color: var(--text-secondary);">Grounded strictly in historical sales telemetry & active local events</small>
                         </div>
                     </div>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
 
                 <!-- Body / Chat History -->
-                <div class="modal-body p-3 p-md-4" id="chat-box" style="height: clamp(380px, 60vh, 520px); overflow-y: auto; background-color: var(--sb-bg-app);">
+                <div class="modal-body p-3 p-md-4" id="chat-box" style="height: clamp(380px, 60vh, 520px); overflow-y: auto; background-color: var(--bg-canvas);">
                     <div id="chat-initial-view" class="text-center py-3">
-                        <div class="d-inline-flex p-3 rounded-circle mb-3 shadow-sm" style="background-color: var(--sb-gold-subtle); color: var(--sb-espresso);">
-                            <i class="fas fa-wand-magic-sparkles fs-2 text-gold"></i>
+                        <div class="d-inline-flex p-3 rounded-circle mb-3" style="background-color: var(--bg-subtle); color: var(--text-secondary); border: 1px solid var(--border-subtle);">
+                            <i class="fas fa-wand-magic-sparkles fs-3"></i>
                         </div>
-                        <h6 class="fw-bold text-title mb-1" id="chat-welcome-heading">Welcome, Business Owner! 👋</h6>
+                        <h6 class="fw-bold text-title mb-1" id="chat-welcome-heading">Welcome, Business Owner!</h6>
                         <p class="text-muted small mx-auto mb-3" style="max-width: 480px;" id="chat-welcome-subtext">
                             I am your dedicated Sweet Box Executive Analyst. Ask about historical sales performance, event traffic correlation, or quantified ingredient restock orders.
                         </p>
                         
                         <div class="d-flex flex-wrap gap-2 justify-content-center pt-1" id="quick-prompt-chips">
                             <button type="button" class="ai-prompt-chip" onclick="sendQuickPrompt('What was our highest revenue product in recent sales?')">
-                                <i class="fas fa-chart-line text-gold me-1"></i> Top revenue products
+                                <i class="fas fa-chart-line me-1" style="color: var(--accent-primary);"></i> Top revenue products
                             </button>
                             <button type="button" class="ai-prompt-chip" onclick="sendQuickPrompt('How are active local events impacting customer demand?')">
-                                <i class="fas fa-calendar-check text-gold me-1"></i> Local events impact
+                                <i class="fas fa-calendar-check me-1" style="color: var(--accent-primary);"></i> Local events impact
                             </button>
                             <button type="button" class="ai-prompt-chip" onclick="sendQuickPrompt('Give me a quantified restock recommendation for low ingredients.')">
-                                <i class="fas fa-boxes-stacked text-gold me-1"></i> Restock prescription
+                                <i class="fas fa-boxes-stacked me-1" style="color: var(--accent-primary);"></i> Restock prescription
                             </button>
                             <button type="button" class="ai-prompt-chip" onclick="sendQuickPrompt('Summarize our overall multi-branch sales performance.')">
-                                <i class="fas fa-store text-gold me-1"></i> Branch sales summary
+                                <i class="fas fa-store me-1" style="color: var(--accent-primary);"></i> Branch sales summary
                             </button>
                         </div>
                     </div>
@@ -182,16 +201,12 @@
                 </div>
 
                 <!-- Footer / Input -->
-                <div class="modal-footer border-0 p-3" style="background-color: var(--sb-bg-surface); border-top: 1px solid var(--sb-border-subtle) !important;">
+                <div class="modal-footer border-0 p-3" style="background-color: var(--bg-surface); border-top: 1px solid var(--border-subtle) !important;">
                     <div class="input-group">
-                        <input type="text" id="user-input" class="form-control" placeholder="Ask about sales trends, event demand, or inventory orders..." maxlength="500" onkeydown="if(event.key==='Enter') askGemini()" style="border-radius: var(--sb-radius-md) 0 0 var(--sb-radius-md); font-size: 0.88rem; border-color: var(--sb-border-subtle);">
-                        <button class="btn btn-warning fw-bold px-3 px-md-4 d-flex align-items-center gap-2" id="btn-send-gemini" onclick="askGemini()" style="background: linear-gradient(135deg, var(--sb-gold) 0%, var(--sb-gold-dark) 100%); border-color: var(--sb-gold-dark); color: #1C0E08; border-radius: 0 var(--sb-radius-md) var(--sb-radius-md) 0;">
+                        <input type="text" id="user-input" class="form-control" placeholder="Ask about sales trends, event demand, or inventory orders..." maxlength="500" onkeydown="if(event.key==='Enter') askGemini()" style="border-radius: var(--sb-radius-md) 0 0 var(--sb-radius-md); font-size: 0.88rem; border-color: var(--border-subtle);">
+                        <button class="btn btn-sb-primary fw-semibold px-3 px-md-4 d-flex align-items-center gap-2" id="btn-send-gemini" onclick="askGemini()" style="border-radius: 0 var(--sb-radius-md) var(--sb-radius-md) 0;">
                             <i class="fas fa-paper-plane"></i> <span class="d-none d-sm-inline">Send</span>
                         </button>
-                    </div>
-                    <div class="w-100 d-flex justify-content-between align-items-center mt-1 px-1">
-                        <small class="text-muted" style="font-size: 0.7rem;"><i class="fas fa-database me-1 text-gold"></i> Grounded in live DB telemetry & external events</small>
-                        <small class="text-muted" style="font-size: 0.7rem;"><i class="fas fa-shield-halved me-1 text-gold"></i> Owner Secured</small>
                     </div>
                 </div>
             </div>
@@ -429,7 +444,7 @@
                 document.getElementById('sidebar-links').style.display = 'flex';
                 const profileDisplay = document.getElementById('user-profile-display');
                 if (profileDisplay) {
-                    profileDisplay.innerHTML = `<i class="fas fa-circle-user text-gold me-1"></i> ${data.name} &bull; <span class="badge bg-warning text-dark px-2 py-0" style="font-size: 0.68rem;">${role}</span>`;
+                    profileDisplay.innerHTML = `<span class="sb-user-name d-block text-truncate mb-1" style="color: #EAE2DC;"><i class="fas fa-circle-user me-1" style="color: #F3C98B;"></i>${data.name}</span><span class="badge sb-role-badge px-2 py-1" style="background: rgba(200, 146, 74, 0.20); color: #F3C98B; border: 1px solid rgba(200, 146, 74, 0.40); font-size: 0.66rem;">${role}</span>`;
                 }
                 const mobileTopUser = document.getElementById('mobile-top-user');
                 if (mobileTopUser) {
@@ -470,8 +485,8 @@
             const div = document.createElement('div');
             div.className = 'text-end animate-fade-in mb-2';
             div.innerHTML = `
-                <div class="d-inline-block p-3 rounded-3 text-white text-start shadow-sm" style="background: linear-gradient(135deg, var(--sb-espresso) 0%, var(--sb-brown) 100%); max-width: 85%;">
-                    <div class="small fw-bold mb-1" style="color: var(--sb-gold-light); font-size: 0.72rem;"><i class="fas fa-user me-1"></i> You</div>
+                <div class="d-inline-block p-3 rounded-3 text-white text-start shadow-sm" style="background: var(--brand-dark); border: 1px solid var(--border-subtle); max-width: 85%;">
+                    <div class="small fw-semibold mb-1" style="color: #F3C98B; font-size: 0.72rem;"><i class="fas fa-user me-1"></i> You</div>
                     <div class="lh-base" style="font-size: 0.88rem; overflow-wrap: anywhere; word-break: break-word;">${escapeHtml(query)}</div>
                 </div>`;
             messages.appendChild(div);
@@ -484,11 +499,10 @@
             const div = document.createElement('div');
             div.className = 'text-start animate-fade-in mb-2';
             div.innerHTML = `
-                <div class="d-inline-block p-3 rounded-3 bg-white shadow-sm border text-start" style="max-width: 90%; border-left: 4px solid var(--sb-gold) !important; border-color: var(--sb-border-subtle);">
+                <div class="d-inline-block p-3 rounded-3 bg-white shadow-sm border text-start" style="max-width: 90%; border-left: 3px solid var(--accent-primary) !important; border-color: var(--border-subtle);">
                     <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
-                        <span class="small fw-bold" style="color: var(--sb-espresso);"><i class="fas fa-robot text-gold me-1"></i> Gemini Analyst</span>
+                        <span class="small fw-bold" style="color: var(--text-primary);"><i class="fas fa-robot me-1" style="color: var(--accent-primary);"></i> Gemini Analyst</span>
                         <div>
-                            <span class="badge" style="background: var(--sb-gold-subtle); color: var(--sb-espresso-dark); font-size: 0.65rem;">Grounded Telemetry</span>
                             ${timeLabel}
                         </div>
                     </div>
@@ -628,12 +642,49 @@
             }
         }
 
+        window.applyTheme = function(theme) {
+            const target = theme === 'dark' ? 'dark' : 'light';
+            document.documentElement.setAttribute('data-theme', target);
+            document.documentElement.setAttribute('data-bs-theme', target);
+            try { localStorage.setItem('sb_theme', target); } catch (e) {}
+
+            const icon = document.getElementById('theme-toggle-icon');
+            const label = document.getElementById('theme-toggle-label');
+            const statePill = document.getElementById('theme-toggle-state');
+            const mobileBtn = document.getElementById('mobile-theme-toggle-btn');
+
+            if (target === 'dark') {
+                if (icon) icon.className = 'fas fa-sun';
+                if (label) label.textContent = 'Light Mode';
+                if (statePill) statePill.textContent = 'Dark';
+                if (mobileBtn) {
+                    mobileBtn.innerHTML = '<i class="fas fa-sun"></i>';
+                    mobileBtn.title = 'Switch to Light Mode';
+                }
+            } else {
+                if (icon) icon.className = 'fas fa-moon';
+                if (label) label.textContent = 'Dark Mode';
+                if (statePill) statePill.textContent = 'Off';
+                if (mobileBtn) {
+                    mobileBtn.innerHTML = '<i class="fas fa-moon"></i>';
+                    mobileBtn.title = 'Switch to Dark Mode';
+                }
+            }
+            window.dispatchEvent(new CustomEvent('sb:themechange', { detail: { theme: target } }));
+        };
+
+        window.toggleTheme = function() {
+            const current = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+            window.applyTheme(current === 'dark' ? 'light' : 'dark');
+        };
+
         function logout() {
             localStorage.removeItem('access_token');
             window.location.href = '/login/'; 
         }
 
         document.addEventListener("DOMContentLoaded", () => {
+            window.applyTheme(document.documentElement.getAttribute('data-theme') || 'light');
             enforceRBAC();
             // Auto-close offcanvas navigation when clicking a link on mobile (< 992px)
             document.querySelectorAll('#sidebarMenu a.nav-link').forEach(link => {

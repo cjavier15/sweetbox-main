@@ -20,7 +20,7 @@
     }
     .admin-tabs .nav-link {
         white-space: nowrap !important;
-        color: var(--sb-text-muted);
+        color: var(--text-secondary);
         font-weight: 600;
         font-size: 0.9rem;
         border: 1px solid transparent;
@@ -30,13 +30,16 @@
         background: transparent;
     }
     .admin-tabs .nav-link:hover {
-        color: var(--sb-espresso);
-        background: var(--sb-gold-subtle);
+        color: var(--text-primary);
+        background: var(--bg-hover);
     }
     .admin-tabs .nav-link.active {
-        background: linear-gradient(135deg, var(--sb-espresso) 0%, var(--sb-brown) 100%) !important;
-        color: var(--sb-gold-light) !important;
-        box-shadow: var(--sb-shadow-xs);
+        background: var(--sb-active-bg) !important;
+        color: var(--sb-active-text) !important;
+        box-shadow: none;
+    }
+    .admin-tabs .nav-link.active i {
+        color: var(--sb-active-icon) !important;
     }
 
     @media (min-width: 576px) {
@@ -47,43 +50,36 @@
 
     /* Branch Status Pulsing Dot */
     .pulse-dot {
-        width: 9px;
-        height: 9px;
+        width: 8px;
+        height: 8px;
         border-radius: 50%;
         display: inline-block;
         margin-right: 6px;
     }
     .pulse-dot.online {
-        background-color: #198754;
-        box-shadow: 0 0 0 0 rgba(25, 135, 84, 0.7);
-        animation: pulse-green 2s infinite;
+        background-color: #15803D;
     }
     .pulse-dot.offline {
-        background-color: #dc3545;
-    }
-    @keyframes pulse-green {
-        0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(25, 135, 84, 0.7); }
-        70% { transform: scale(1); box-shadow: 0 0 0 6px rgba(25, 135, 84, 0); }
-        100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(25, 135, 84, 0); }
+        background-color: #DC2626;
     }
 
     /* Selectable Archive Card */
     .archive-type-card {
         cursor: pointer;
-        border: 2px solid var(--sb-border);
+        border: 1px solid var(--border-subtle);
         border-radius: var(--sb-radius-md);
-        background: var(--sb-bg-surface);
+        background: var(--bg-surface);
         padding: 14px;
-        transition: all 0.2s ease;
+        transition: all 0.18s ease;
     }
     .archive-type-card:hover {
-        border-color: var(--sb-gold);
-        transform: translateY(-2px);
+        border-color: var(--sb-btn-neutral-border);
+        background: var(--bg-subtle);
     }
     .archive-type-card.active {
-        border-color: var(--sb-gold) !important;
-        background: rgba(212, 154, 61, 0.08) !important;
-        box-shadow: 0 4px 14px var(--sb-gold-glow);
+        border-color: var(--brand-amber) !important;
+        background: var(--brand-amber-soft) !important;
+        box-shadow: none;
     }
 
     /* Avatar Badge */
@@ -96,40 +92,36 @@
         justify-content: center;
         font-weight: 700;
         font-size: 0.85rem;
-        background: linear-gradient(135deg, var(--sb-gold-light) 0%, var(--sb-gold) 100%);
-        color: var(--sb-espresso-dark);
+        background: var(--sb-neutral-bg);
+        color: var(--text-primary);
+        border: 1px solid var(--border-subtle);
         flex-shrink: 0;
     }
 
-    /* Badges & Tags */
-    .badge-role-owner {
-        background: rgba(212, 154, 61, 0.2);
-        color: var(--sb-gold-dark, #8a5814);
-        border: 1px solid rgba(212, 154, 61, 0.4);
-    }
-    .badge-role-manager {
-        background: rgba(13, 110, 253, 0.12);
-        color: #0d6efd;
-        border: 1px solid rgba(13, 110, 253, 0.3);
-    }
-    .badge-role-staff {
-        background: rgba(25, 135, 84, 0.12);
-        color: #198754;
-        border: 1px solid rgba(25, 135, 84, 0.3);
-    }
-    .badge-role-admin {
-        background: rgba(111, 66, 193, 0.12);
-        color: #6f42c1;
-        border: 1px solid rgba(111, 66, 193, 0.3);
-    }
+    /* Crisp Semantic Role & Audit Badges */
+    .badge-role-owner { background: #FFFBEB; color: #B45309; border: 1px solid #FDE68A; }
+    .badge-role-manager { background: #EFF6FF; color: #1D4ED8; border: 1px solid #BFDBFE; }
+    .badge-role-staff { background: #ECFDF5; color: #047857; border: 1px solid #A7F3D0; }
+    .badge-role-admin { background: #F3F4F6; color: #374151; border: 1px solid #E5E7EB; }
 
     /* Audit Log Event Badges */
-    .pill-auth { background: rgba(13, 110, 253, 0.15); color: #0d6efd; }
-    .pill-export { background: rgba(13, 202, 240, 0.15); color: #055160; }
-    .pill-create { background: rgba(25, 135, 84, 0.15); color: #0f5132; }
-    .pill-update { background: rgba(255, 193, 7, 0.2); color: #664d03; }
-    .pill-delete { background: rgba(220, 53, 69, 0.15); color: #842029; }
-    .pill-action { background: rgba(108, 117, 125, 0.15); color: #41464b; }
+    .pill-auth { background: #F3F4F6; color: #374151; border: 1px solid #E5E7EB; }
+    .pill-export { background: #EFF6FF; color: #1D4ED8; border: 1px solid #BFDBFE; }
+    .pill-create { background: #ECFDF5; color: #047857; border: 1px solid #A7F3D0; }
+    .pill-update { background: #FFFBEB; color: #B45309; border: 1px solid #FDE68A; }
+    .pill-delete { background: #FEF2F2; color: #B91C1C; border: 1px solid #FECACA; }
+    .pill-action { background: #F3F4F6; color: #374151; border: 1px solid #E5E7EB; }
+
+    html[data-theme="dark"] .badge-role-owner,
+    html[data-theme="dark"] .pill-update { background: rgba(217, 119, 6, 0.22); color: #FCD34D; border-color: rgba(252, 211, 77, 0.30); }
+    html[data-theme="dark"] .badge-role-manager,
+    html[data-theme="dark"] .pill-export { background: rgba(37, 99, 235, 0.22); color: #93C5FD; border-color: rgba(147, 197, 253, 0.30); }
+    html[data-theme="dark"] .badge-role-staff,
+    html[data-theme="dark"] .pill-create { background: rgba(21, 128, 61, 0.22); color: #6EE7B7; border-color: rgba(110, 231, 183, 0.30); }
+    html[data-theme="dark"] .badge-role-admin,
+    html[data-theme="dark"] .pill-auth,
+    html[data-theme="dark"] .pill-action { background: #2A241F; color: #D6CFC7; border-color: #3E362F; }
+    html[data-theme="dark"] .pill-delete { background: rgba(220, 38, 38, 0.22); color: #FCA5A5; border-color: rgba(252, 165, 165, 0.32); }
 </style>
 
 <div class="container-fluid px-1 px-sm-2 px-md-3 py-2">
@@ -217,7 +209,7 @@
                                 <option value="inactive">Inactive Only</option>
                             </select>
                         </div>
-                        <button type="button" class="btn btn-gold btn-sm d-flex align-items-center justify-content-center gap-2 shadow-sm" onclick="openAddUserModal()">
+                        <button type="button" class="btn btn-sb-primary btn-sm d-flex align-items-center justify-content-center gap-2 shadow-sm" onclick="openAddUserModal()">
                             <i class="fas fa-user-plus"></i>
                             <span class="fw-semibold">Add User</span>
                         </button>
@@ -261,9 +253,9 @@
                         <div class="d-flex align-items-center justify-content-between h-100 w-100 min-w-0">
                             <div class="d-flex flex-column justify-content-center min-w-0">
                                 <span class="kpi-label">Online Branches</span>
-                                <h3 class="stat-value tabular-nums mb-0" id="kpi-branches-online" style="color: var(--sb-success);">0</h3>
+                                <h3 class="stat-value tabular-nums mb-0" id="kpi-branches-online">0</h3>
                             </div>
-                            <div class="kpi-icon-container" style="background-color: rgba(22, 163, 74, 0.1); color: #16a34a;">
+                            <div class="kpi-icon-container">
                                 <i class="fas fa-circle-check"></i>
                             </div>
                         </div>
@@ -274,9 +266,9 @@
                         <div class="d-flex align-items-center justify-content-between h-100 w-100 min-w-0">
                             <div class="d-flex flex-column justify-content-center min-w-0">
                                 <span class="kpi-label">Offline Branches</span>
-                                <h3 class="stat-value tabular-nums mb-0" id="kpi-branches-offline" style="color: var(--sb-danger);">0</h3>
+                                <h3 class="stat-value tabular-nums mb-0" id="kpi-branches-offline">0</h3>
                             </div>
-                            <div class="kpi-icon-container" style="background-color: rgba(220, 38, 38, 0.1); color: #dc2626;">
+                            <div class="kpi-icon-container">
                                 <i class="fas fa-circle-pause"></i>
                             </div>
                         </div>
@@ -287,9 +279,9 @@
                         <div class="d-flex align-items-center justify-content-between h-100 w-100 min-w-0">
                             <div class="d-flex flex-column justify-content-center min-w-0">
                                 <span class="kpi-label">Total Branches</span>
-                                <h3 class="stat-value tabular-nums mb-0" id="kpi-branches-total" style="color: var(--sb-gold);">7</h3>
+                                <h3 class="stat-value tabular-nums mb-0" id="kpi-branches-total">7</h3>
                             </div>
-                            <div class="kpi-icon-container" style="background-color: rgba(212, 154, 61, 0.15); color: var(--sb-gold);">
+                            <div class="kpi-icon-container">
                                 <i class="fas fa-store"></i>
                             </div>
                         </div>
@@ -300,9 +292,9 @@
                         <div class="d-flex align-items-center justify-content-between h-100 w-100 min-w-0">
                             <div class="d-flex flex-column justify-content-center min-w-0">
                                 <span class="kpi-label">Total Active Staff</span>
-                                <h3 class="stat-value tabular-nums mb-0" id="kpi-branches-staff" style="color: #2563eb;">0</h3>
+                                <h3 class="stat-value tabular-nums mb-0" id="kpi-branches-staff">0</h3>
                             </div>
-                            <div class="kpi-icon-container" style="background-color: rgba(59, 130, 246, 0.1); color: #2563eb;">
+                            <div class="kpi-icon-container">
                                 <i class="fas fa-user-group"></i>
                             </div>
                         </div>
@@ -323,8 +315,8 @@
         <!-- ============================================================== -->
         <div class="tab-pane fade" id="tab-archive" role="tabpanel">
             <!-- Information Banner -->
-            <div class="alert alert-warning border-warning bg-warning bg-opacity-10 d-flex align-items-center gap-3 mb-4 rounded-3">
-                <i class="fas fa-box-archive fs-3 text-gold flex-shrink-0"></i>
+            <div class="alert alert-info d-flex align-items-center gap-3 mb-4 rounded-3">
+                <i class="fas fa-box-archive fs-4 flex-shrink-0" style="color: var(--accent-primary);"></i>
                 <div>
                     <h6 class="fw-bold text-title mb-0">Data Archive Management</h6>
                 </div>
@@ -339,7 +331,7 @@
                                 <span class="kpi-label">Txns Archived</span>
                                 <h3 class="stat-value tabular-nums mb-0" id="arc-kpi-txns">0</h3>
                             </div>
-                            <div class="kpi-icon-container" style="background-color: rgba(59, 130, 246, 0.1); color: #2563eb;">
+                            <div class="kpi-icon-container">
                                 <i class="fas fa-receipt"></i>
                             </div>
                         </div>
@@ -352,7 +344,7 @@
                                 <span class="kpi-label">Inventory Logs</span>
                                 <h3 class="stat-value tabular-nums mb-0" id="arc-kpi-inv">0</h3>
                             </div>
-                            <div class="kpi-icon-container" style="background-color: rgba(22, 163, 74, 0.1); color: #16a34a;">
+                            <div class="kpi-icon-container">
                                 <i class="fas fa-boxes-packing"></i>
                             </div>
                         </div>
@@ -365,7 +357,7 @@
                                 <span class="kpi-label">Activity Logs</span>
                                 <h3 class="stat-value tabular-nums mb-0" id="arc-kpi-logs">0</h3>
                             </div>
-                            <div class="kpi-icon-container" style="background-color: rgba(6, 182, 212, 0.1); color: #0891b2;">
+                            <div class="kpi-icon-container">
                                 <i class="fas fa-clipboard-check"></i>
                             </div>
                         </div>
@@ -378,7 +370,7 @@
                                 <span class="kpi-label">Total Archived</span>
                                 <h3 class="stat-value tabular-nums mb-0" id="arc-kpi-total">0</h3>
                             </div>
-                            <div class="kpi-icon-container" style="background-color: rgba(212, 154, 61, 0.15); color: var(--sb-gold);">
+                            <div class="kpi-icon-container">
                                 <i class="fas fa-database"></i>
                             </div>
                         </div>
@@ -397,8 +389,8 @@
                         <div class="card-body p-3 d-flex flex-column gap-2">
                             <div class="archive-type-card active" id="card-type-TRANSACTIONS" onclick="selectArchiveType('TRANSACTIONS')">
                                 <div class="d-flex align-items-center gap-3">
-                                    <div class="rounded p-2 bg-primary bg-opacity-10 text-primary flex-shrink-0">
-                                        <i class="fas fa-receipt fs-4"></i>
+                                    <div class="rounded p-2 flex-shrink-0" style="background: var(--bg-subtle); color: var(--text-secondary);">
+                                        <i class="fas fa-receipt fs-5"></i>
                                     </div>
                                     <div class="flex-grow-1">
                                         <h6 class="fw-bold text-title mb-1">Sales Transactions</h6>
@@ -409,8 +401,8 @@
 
                             <div class="archive-type-card" id="card-type-STOCK_ADJUSTMENTS" onclick="selectArchiveType('STOCK_ADJUSTMENTS')">
                                 <div class="d-flex align-items-center gap-3">
-                                    <div class="rounded p-2 bg-success bg-opacity-10 text-success flex-shrink-0">
-                                        <i class="fas fa-boxes-packing fs-4"></i>
+                                    <div class="rounded p-2 flex-shrink-0" style="background: var(--bg-subtle); color: var(--text-secondary);">
+                                        <i class="fas fa-boxes-packing fs-5"></i>
                                     </div>
                                     <div class="flex-grow-1">
                                         <h6 class="fw-bold text-title mb-1">Inventory Adjustments</h6>
@@ -421,8 +413,8 @@
 
                             <div class="archive-type-card" id="card-type-USERS" onclick="selectArchiveType('USERS')">
                                 <div class="d-flex align-items-center gap-3">
-                                    <div class="rounded p-2 bg-secondary bg-opacity-10 text-secondary flex-shrink-0">
-                                        <i class="fas fa-user-xmark fs-4"></i>
+                                    <div class="rounded p-2 flex-shrink-0" style="background: var(--bg-subtle); color: var(--text-secondary);">
+                                        <i class="fas fa-user-xmark fs-5"></i>
                                     </div>
                                     <div class="flex-grow-1">
                                         <h6 class="fw-bold text-title mb-1">Inactive User Accounts</h6>
@@ -433,8 +425,8 @@
 
                             <div class="archive-type-card" id="card-type-AUDIT_LOGS" onclick="selectArchiveType('AUDIT_LOGS')">
                                 <div class="d-flex align-items-center gap-3">
-                                    <div class="rounded p-2 bg-info bg-opacity-10 text-info flex-shrink-0">
-                                        <i class="fas fa-clipboard-check fs-4"></i>
+                                    <div class="rounded p-2 flex-shrink-0" style="background: var(--bg-subtle); color: var(--text-secondary);">
+                                        <i class="fas fa-clipboard-check fs-5"></i>
                                     </div>
                                     <div class="flex-grow-1">
                                         <h6 class="fw-bold text-title mb-1">Activity & Audit Logs</h6>
@@ -473,23 +465,23 @@
                             </div>
 
                             <!-- Live Preview Alert Box -->
-                            <div class="alert alert-info border-info bg-info bg-opacity-10 d-flex flex-wrap align-items-center justify-content-between gap-2 p-3 mb-4 rounded-3" id="archive-preview-box">
+                            <div class="alert alert-info d-flex flex-wrap align-items-center justify-content-between gap-2 p-3 mb-4 rounded-3" id="archive-preview-box">
                                 <div class="d-flex align-items-center gap-2">
-                                    <i class="fas fa-magnifying-glass-chart text-info fs-4"></i>
+                                    <i class="fas fa-magnifying-glass-chart fs-5" style="color: var(--accent-primary);"></i>
                                     <div>
                                         <span class="fw-bold d-block">Matched Target Records</span>
                                         <small class="text-muted">Ready to serialize into permanent ArchiveStorage</small>
                                     </div>
                                 </div>
-                                <span class="badge bg-info text-dark fs-5 px-3 py-2 fw-bold" id="preview-record-count">0</span>
+                                <span class="badge badge-sb-neutral fs-6 px-3 py-2 fw-bold" id="preview-record-count">0</span>
                             </div>
 
                             <div class="d-flex flex-column flex-sm-row gap-2 justify-content-end">
-                                <button type="button" class="btn btn-outline-secondary d-flex align-items-center justify-content-center gap-2" onclick="exportArchiveCsv()">
-                                    <i class="fas fa-file-csv text-success"></i>
+                                <button type="button" class="btn btn-sb-neutral d-flex align-items-center justify-content-center gap-2" onclick="exportArchiveCsv()">
+                                    <i class="fas fa-file-csv" style="color: #15803D;"></i>
                                     <span>Export Archive (CSV)</span>
                                 </button>
-                                <button type="button" class="btn btn-gold d-flex align-items-center justify-content-center gap-2 fw-semibold shadow-sm" id="btn-execute-archive" onclick="executeArchival()">
+                                <button type="button" class="btn btn-sb-primary d-flex align-items-center justify-content-center gap-2 fw-semibold shadow-sm" id="btn-execute-archive" onclick="executeArchival()">
                                     <i class="fas fa-box-archive"></i>
                                     <span>Archive Data</span>
                                 </button>
@@ -677,9 +669,9 @@
 <div class="modal fade" id="userModal" tabindex="-1" aria-labelledby="userModalLabel" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered modal-fullscreen-sm-down">
         <div class="modal-content border-0 shadow">
-            <div class="modal-header py-3 px-4 text-white" style="background: linear-gradient(135deg, var(--sb-espresso-dark) 0%, var(--sb-espresso) 100%);">
-                <h5 class="modal-title fw-bold text-gold fs-6" id="userModalLabel">Add New User</h5>
-                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+            <div class="modal-header py-3 px-4">
+                <h5 class="modal-title fw-bold fs-6" id="userModalLabel">Add New User</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
             <form id="userForm" onsubmit="saveUser(event)">
                 <div class="modal-body p-4">
@@ -727,8 +719,8 @@
                     </div>
                 </div>
                 <div class="modal-footer bg-light py-2 px-4 border-0">
-                    <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
-                    <button type="submit" class="btn btn-gold btn-sm fw-semibold shadow-sm" id="btn-save-user">Save Account</button>
+                    <button type="button" class="btn btn-sb-neutral btn-sm" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-sb-primary btn-sm fw-semibold shadow-sm" id="btn-save-user">Save Account</button>
                 </div>
             </form>
         </div>
@@ -741,9 +733,9 @@
 <div class="modal fade" id="branchEditModal" tabindex="-1" aria-labelledby="branchEditModalLabel" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered modal-fullscreen-sm-down">
         <div class="modal-content border-0 shadow">
-            <div class="modal-header py-3 px-4 text-white" style="background: linear-gradient(135deg, var(--sb-espresso-dark) 0%, var(--sb-espresso) 100%);">
-                <h5 class="modal-title fw-bold text-gold fs-6" id="branchEditModalLabel">Edit Branch Settings</h5>
-                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+            <div class="modal-header py-3 px-4">
+                <h5 class="modal-title fw-bold fs-6" id="branchEditModalLabel">Edit Branch Settings</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
             <form id="branchEditForm" onsubmit="saveBranch(event)">
                 <div class="modal-body p-4">
@@ -768,8 +760,8 @@
                     </div>
                 </div>
                 <div class="modal-footer bg-light py-2 px-4 border-0">
-                    <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
-                    <button type="submit" class="btn btn-gold btn-sm fw-semibold shadow-sm" id="btn-save-branch">Save Branch</button>
+                    <button type="button" class="btn btn-sb-neutral btn-sm" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-sb-primary btn-sm fw-semibold shadow-sm" id="btn-save-branch">Save Branch</button>
                 </div>
             </form>
         </div>
@@ -894,8 +886,8 @@
         tbody.innerHTML = filtered.map(u => {
             const isSelf = u.user_ID === currentUserId;
             const statusBadge = u.is_active
-                ? `<span class="badge bg-success bg-opacity-10 text-success border border-success border-opacity-25 px-2 py-1"><i class="fas fa-circle-check me-1"></i> Active</span>`
-                : `<span class="badge bg-secondary bg-opacity-10 text-secondary border border-secondary border-opacity-25 px-2 py-1"><i class="fas fa-circle-xmark me-1"></i> Inactive</span>`;
+                ? `<span class="badge badge-sb-success px-2 py-1"><i class="fas fa-circle-check me-1"></i> Active</span>`
+                : `<span class="badge badge-sb-neutral px-2 py-1"><i class="fas fa-circle-xmark me-1"></i> Inactive</span>`;
 
             return `
                 <tr>
@@ -904,7 +896,7 @@
                             <div class="user-avatar-badge">${getInitials(u.name)}</div>
                             <div class="min-w-0">
                                 <span class="fw-semibold text-title d-block">${escapeHtml(u.name)}</span>
-                                ${isSelf ? '<span class="badge bg-warning text-dark px-1 py-0" style="font-size:0.65rem;">You</span>' : ''}
+                                ${isSelf ? '<span class="badge badge-sb-warning px-1 py-0" style="font-size:0.65rem;">You</span>' : ''}
                             </div>
                         </div>
                     </td>
@@ -912,17 +904,17 @@
                     <td>${getRoleBadge(u.role)}</td>
                     <td>
                         <span class="small fw-semibold text-dark">
-                            <i class="fas fa-location-dot text-gold me-1"></i> ${escapeHtml(u.branch_name)}
+                            <i class="fas fa-location-dot me-1" style="color: var(--accent-primary);"></i> ${escapeHtml(u.branch_name)}
                         </span>
                     </td>
                     <td>${statusBadge}</td>
                     <td><span class="text-muted small">${escapeHtml(u.create_date)}</span></td>
                     <td class="text-end">
                         <div class="btn-group btn-group-sm">
-                            <button type="button" class="btn btn-outline-primary" onclick="openEditUserModal(${u.user_ID})" title="Edit User">
+                            <button type="button" class="btn btn-sb-neutral" onclick="openEditUserModal(${u.user_ID})" title="Edit User">
                                 <i class="fas fa-pen-to-square"></i>
                             </button>
-                            <button type="button" class="btn btn-outline-${u.is_active ? 'warning' : 'success'}" 
+                            <button type="button" class="btn btn-sb-neutral" 
                                 onclick="toggleUserActive(${u.user_ID}, ${u.is_active})" 
                                 ${isSelf ? 'disabled title="You cannot deactivate your own account"' : `title="${u.is_active ? 'Deactivate' : 'Activate'} User"`}>
                                 <i class="fas fa-${u.is_active ? 'user-slash' : 'user-check'}"></i>
@@ -1076,12 +1068,12 @@
                                 <!-- Header -->
                                 <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">
                                     <div class="d-flex align-items-center gap-2 min-w-0">
-                                        <span class="badge bg-dark text-gold fw-bold px-2 py-1" style="font-size: 0.75rem;">#${idx + 1}</span>
+                                        <span class="badge badge-sb-neutral fw-bold px-2 py-1" style="font-size: 0.72rem;">#${idx + 1}</span>
                                         <h5 class="fw-bold text-title mb-0 fs-6">${escapeHtml(b.name)}</h5>
                                     </div>
                                     <div class="d-flex flex-wrap align-items-center gap-1">
-                                        ${b.main_hub ? '<span class="badge bg-warning text-dark px-2 py-1" style="font-size: 0.68rem;"><i class="fas fa-crown text-espresso me-1"></i> Main Hub</span>' : ''}
-                                        <span class="badge ${isOnline ? 'bg-success bg-opacity-10 text-success border border-success' : 'bg-danger bg-opacity-10 text-danger border border-danger'} px-2 py-1">
+                                        ${b.main_hub ? '<span class="badge badge-sb-warning px-2 py-1" style="font-size: 0.68rem;"><i class="fas fa-crown me-1"></i> Main Hub</span>' : ''}
+                                        <span class="badge ${isOnline ? 'badge-sb-success' : 'badge-sb-danger'} px-2 py-1">
                                             <span class="pulse-dot ${isOnline ? 'online' : 'offline'}"></span>
                                             ${isOnline ? 'Online' : 'Offline'}
                                         </span>
@@ -1112,10 +1104,10 @@
 
                             <!-- Footer Actions -->
                             <div class="d-flex flex-wrap gap-2 pt-2 border-top border-secondary border-opacity-10">
-                                <button type="button" class="btn btn-outline-secondary btn-sm flex-grow-1" onclick="openEditBranchModal(${b.branch_ID})">
+                                <button type="button" class="btn btn-sb-neutral btn-sm flex-grow-1" onclick="openEditBranchModal(${b.branch_ID})">
                                     <i class="fas fa-pen-to-square me-1"></i> Edit Branch
                                 </button>
-                                <button type="button" class="btn btn-${isOnline ? 'outline-danger' : 'outline-success'} btn-sm" onclick="toggleBranchStatus(${b.branch_ID}, ${!isOnline})">
+                                <button type="button" class="btn btn-sb-neutral btn-sm" onclick="toggleBranchStatus(${b.branch_ID}, ${!isOnline})">
                                     <i class="fas fa-${isOnline ? 'pause' : 'play'} me-1"></i> ${isOnline ? 'Set Offline' : 'Set Online'}
                                 </button>
                             </div>

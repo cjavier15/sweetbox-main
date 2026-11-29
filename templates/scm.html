@@ -17,7 +17,7 @@
     }
     .scm-tabs .nav-link {
         white-space: nowrap !important;
-        color: var(--sb-text-muted);
+        color: var(--text-secondary);
         font-weight: 600;
         font-size: 0.9rem;
         border: 1px solid transparent;
@@ -27,33 +27,36 @@
         background: transparent;
     }
     .scm-tabs .nav-link:hover {
-        color: var(--sb-espresso);
-        background: var(--sb-gold-subtle);
+        color: var(--text-primary);
+        background: var(--bg-hover);
     }
     .scm-tabs .nav-link.active {
-        background: linear-gradient(135deg, var(--sb-espresso) 0%, var(--sb-brown) 100%) !important;
-        color: var(--sb-gold-light) !important;
+        background: var(--sb-active-bg) !important;
+        color: var(--sb-active-text) !important;
         box-shadow: var(--sb-shadow-xs);
     }
+    .scm-tabs .nav-link.active i {
+        color: var(--sb-active-icon) !important;
+    }
     .action-card {
-        border-left: 4px solid;
-        border-radius: var(--sb-radius-md);
-        background: var(--sb-bg-surface);
+        border-left: 3px solid;
+        border-radius: var(--sb-radius-lg);
+        background: var(--bg-surface);
         transition: var(--sb-transition);
     }
     .action-card:hover {
-        transform: translateY(-2px);
+        transform: translateY(-1px);
         box-shadow: var(--sb-shadow-md);
     }
-    .border-critical { border-color: var(--sb-danger) !important; }
-    .border-high { border-color: var(--sb-warning) !important; }
-    .border-success { border-color: var(--sb-success) !important; }
+    .border-critical { border-color: #DC2626 !important; }
+    .border-high { border-color: #D97706 !important; }
+    .border-success { border-color: #15803D !important; }
 
     /* Filter Pill Bars & Controls */
     .filter-pill-btn {
-        border: 1px solid rgba(212, 154, 61, 0.3);
-        background: var(--sb-bg-surface);
-        color: var(--sb-text-title);
+        border: 1px solid var(--border-subtle);
+        background: var(--bg-surface);
+        color: var(--text-secondary);
         border-radius: 999px;
         font-size: 0.8rem;
         font-weight: 600;
@@ -68,42 +71,45 @@
         white-space: nowrap;
         flex-shrink: 0;
         box-sizing: border-box;
-        transition: all 0.2s ease;
+        transition: all 0.18s ease;
         cursor: pointer;
     }
     .filter-pill-btn:hover {
-        background: var(--sb-gold-subtle);
-        border-color: var(--sb-gold);
-        color: var(--sb-espresso);
+        background: var(--bg-hover);
+        border-color: var(--sb-btn-neutral-border);
+        color: var(--text-primary);
     }
     .filter-pill-btn.active {
-        background: linear-gradient(135deg, var(--sb-espresso) 0%, var(--sb-brown) 100%) !important;
-        color: var(--sb-gold-light) !important;
-        border-color: var(--sb-espresso) !important;
-        box-shadow: 0 2px 6px rgba(44, 27, 21, 0.2);
+        background: var(--sb-active-bg) !important;
+        color: var(--sb-active-text) !important;
+        border-color: var(--sb-active-bg) !important;
+        box-shadow: none;
+    }
+    .filter-pill-btn.active i {
+        color: var(--sb-active-icon) !important;
     }
     .filter-pill-btn .badge-pill-count {
-        background: rgba(212, 154, 61, 0.25);
-        color: inherit;
+        background: var(--sb-neutral-bg);
+        color: var(--sb-neutral-text);
         border-radius: 10px;
         font-size: 0.72rem;
         padding: 2px 6px;
         margin-left: 4px;
     }
     .filter-pill-btn.active .badge-pill-count {
-        background: rgba(255, 255, 255, 0.25);
-        color: #fff;
+        background: rgba(255, 255, 255, 0.22);
+        color: var(--sb-active-text);
     }
     .kpi-card-clickable {
         cursor: pointer;
-        transition: all 0.2s ease;
+        transition: all 0.18s ease;
     }
     .kpi-card-clickable:hover {
-        transform: translateY(-2px);
+        transform: translateY(-1px);
         box-shadow: var(--sb-shadow-sm);
     }
     .kpi-card-clickable.active-kpi {
-        box-shadow: 0 0 0 2px var(--sb-gold), var(--sb-shadow-md) !important;
+        box-shadow: 0 0 0 1.5px var(--accent-primary), var(--sb-shadow-sm) !important;
     }
     .no-scrollbar::-webkit-scrollbar {
         display: none;
@@ -124,24 +130,24 @@
         }
     }
     .adj-tab-pill {
-        border: 1px solid rgba(212, 154, 61, 0.35);
-        background: var(--sb-bg-app);
-        color: var(--sb-text-title);
+        border: 1px solid var(--border-subtle);
+        background: var(--bg-canvas);
+        color: var(--text-secondary);
         border-radius: 999px;
-        padding: 0.5rem 0.95rem;
+        padding: 0.45rem 0.95rem;
         font-size: 0.85rem;
-        transition: all 0.2s ease;
+        transition: all 0.18s ease;
     }
     .adj-tab-pill:hover {
-        background: var(--sb-gold-subtle);
-        border-color: var(--sb-gold);
-        color: var(--sb-espresso-dark);
+        background: var(--bg-hover);
+        border-color: var(--sb-btn-neutral-border);
+        color: var(--text-primary);
     }
     .adj-tab-pill.active {
-        background: linear-gradient(135deg, var(--sb-espresso) 0%, var(--sb-brown) 100%) !important;
-        color: var(--sb-gold-light) !important;
-        border-color: var(--sb-espresso) !important;
-        box-shadow: var(--sb-shadow-xs);
+        background: var(--sb-active-bg) !important;
+        color: var(--sb-active-text) !important;
+        border-color: var(--sb-active-bg) !important;
+        box-shadow: none;
     }
 </style>
 
@@ -204,9 +210,9 @@
                     <div class="d-flex align-items-center justify-content-between h-100 w-100 min-w-0">
                         <div class="d-flex flex-column justify-content-center min-w-0">
                             <span class="kpi-label">In Stock</span>
-                            <h2 class="stat-value tabular-nums mb-0" id="kpi-in" style="color: var(--sb-success);">0</h2>
+                            <h2 class="stat-value tabular-nums mb-0" id="kpi-in">0</h2>
                         </div>
-                        <div class="kpi-icon-container" style="background-color: var(--sb-success-bg); color: var(--sb-success);">
+                        <div class="kpi-icon-container">
                             <i class="fas fa-check-circle"></i>
                         </div>
                     </div>
@@ -217,9 +223,9 @@
                     <div class="d-flex align-items-center justify-content-between h-100 w-100 min-w-0">
                         <div class="d-flex flex-column justify-content-center min-w-0">
                             <span class="kpi-label">Low Stock</span>
-                            <h2 class="stat-value tabular-nums mb-0" id="kpi-low" style="color: var(--sb-warning);">0</h2>
+                            <h2 class="stat-value tabular-nums mb-0" id="kpi-low">0</h2>
                         </div>
-                        <div class="kpi-icon-container" style="background-color: var(--sb-warning-bg); color: var(--sb-warning);">
+                        <div class="kpi-icon-container">
                             <i class="fas fa-exclamation-triangle"></i>
                         </div>
                     </div>
@@ -230,9 +236,9 @@
                     <div class="d-flex align-items-center justify-content-between h-100 w-100 min-w-0">
                         <div class="d-flex flex-column justify-content-center min-w-0">
                             <span class="kpi-label">CRITICAL / OUT OF STOCK</span>
-                            <h2 class="stat-value tabular-nums mb-0" id="kpi-crit" style="color: var(--sb-danger);">0</h2>
+                            <h2 class="stat-value tabular-nums mb-0" id="kpi-crit">0</h2>
                         </div>
-                        <div class="kpi-icon-container" style="background-color: var(--sb-danger-bg); color: var(--sb-danger);">
+                        <div class="kpi-icon-container">
                             <i class="fas fa-times-circle"></i>
                         </div>
                     </div>
@@ -243,9 +249,9 @@
                     <div class="d-flex align-items-center justify-content-between h-100 w-100 min-w-0">
                         <div class="d-flex flex-column justify-content-center min-w-0">
                             <span class="kpi-label">Expiring Soon</span>
-                            <h2 class="stat-value tabular-nums mb-0" id="kpi-exp" style="color: #EA580C;">0</h2>
+                            <h2 class="stat-value tabular-nums mb-0" id="kpi-exp">0</h2>
                         </div>
-                        <div class="kpi-icon-container" style="background-color: #FFEDD5; color: #EA580C;">
+                        <div class="kpi-icon-container">
                             <i class="fas fa-clock"></i>
                         </div>
                     </div>
@@ -278,10 +284,10 @@
                     </div>
                 </div>
                 <div class="col-12 col-md-3 text-md-end d-flex flex-wrap align-items-center justify-content-md-end gap-2">
-                    <button id="btn-add-ingredient-header" class="btn btn-sb-gold btn-sm fw-bold px-3 d-inline-flex align-items-center justify-content-center gap-2 shadow-sm text-nowrap" data-bs-toggle="modal" data-bs-target="#addIngredientModal">
+                    <button id="btn-add-ingredient-header" class="btn btn-sb-neutral btn-sm fw-semibold px-3 d-inline-flex align-items-center justify-content-center gap-2 text-nowrap" data-bs-toggle="modal" data-bs-target="#addIngredientModal">
                         <i class="fas fa-plus"></i> <span class="d-none d-sm-inline">Add Ingredient</span><span class="d-sm-none">Add</span>
                     </button>
-                    <span id="inv-count-badge" class="badge" style="background-color: var(--sb-gold-subtle); color: var(--sb-espresso-dark); border: 1px solid rgba(212,154,61,0.3); font-size: 0.8rem; padding: 6px 12px;">
+                    <span id="inv-count-badge" class="badge badge-sb-neutral" style="font-size: 0.78rem; padding: 6px 12px;">
                         Showing 0 items
                     </span>
                 </div>
@@ -299,10 +305,10 @@
                 <div class="d-flex flex-wrap align-items-center gap-2" id="inv-status-pills">
                     <span class="small text-muted me-1 fw-bold">Status:</span>
                     <button type="button" class="filter-pill-btn active" data-status="all" onclick="filterInvByStatus('all')">All Status</button>
-                    <button type="button" class="filter-pill-btn" data-status="In Stock" onclick="filterInvByStatus('In Stock')"><span class="badge rounded-circle bg-success p-0" style="width:7px;height:7px;display:inline-block;"></span>In Stock</button>
-                    <button type="button" class="filter-pill-btn" data-status="Low Stock" onclick="filterInvByStatus('Low Stock')"><span class="badge rounded-circle bg-warning p-0" style="width:7px;height:7px;display:inline-block;"></span>Low Stock</button>
-                    <button type="button" class="filter-pill-btn" data-status="Critical" onclick="filterInvByStatus('Critical')"><span class="badge rounded-circle bg-danger p-0" style="width:7px;height:7px;display:inline-block;"></span>Critical / Out of Stock</button>
-                    <button type="button" class="filter-pill-btn" data-status="Expiring Soon" onclick="filterInvByStatus('Expiring Soon')"><span class="badge rounded-circle p-0" style="width:7px;height:7px;display:inline-block;background-color:#EA580C;"></span>Expiring Soon</button>
+                    <button type="button" class="filter-pill-btn" data-status="In Stock" onclick="filterInvByStatus('In Stock')"><span class="badge rounded-circle p-0" style="width:7px;height:7px;display:inline-block;background-color:#15803D;"></span>In Stock</button>
+                    <button type="button" class="filter-pill-btn" data-status="Low Stock" onclick="filterInvByStatus('Low Stock')"><span class="badge rounded-circle p-0" style="width:7px;height:7px;display:inline-block;background-color:#D97706;"></span>Low Stock</button>
+                    <button type="button" class="filter-pill-btn" data-status="Critical" onclick="filterInvByStatus('Critical')"><span class="badge rounded-circle p-0" style="width:7px;height:7px;display:inline-block;background-color:#DC2626;"></span>Critical / Out of Stock</button>
+                    <button type="button" class="filter-pill-btn" data-status="Expiring Soon" onclick="filterInvByStatus('Expiring Soon')"><span class="badge rounded-circle p-0" style="width:7px;height:7px;display:inline-block;background-color:#C2410C;"></span>Expiring Soon</button>
                 </div>
             </div>
         </div>
@@ -334,18 +340,18 @@
     </div>
     <!-- TAB 1.5: Product Watch -->
     <div class="tab-pane fade" id="product-watch">
-        <div class="card sb-card border-0 mb-4 overflow-hidden" style="background: linear-gradient(135deg, var(--sb-espresso-dark) 0%, var(--sb-espresso) 100%); color: #FAF7F2; border: 1px solid rgba(212,154,61,0.25);">
-            <div class="card-body p-4 d-flex justify-content-between align-items-center flex-wrap gap-3">
+        <div class="card sb-card mb-4 overflow-hidden" style="background: var(--bg-subtle); color: var(--text-primary); border: 1px solid var(--border-subtle) !important;">
+            <div class="card-body p-3 p-md-4 d-flex justify-content-between align-items-center flex-wrap gap-3">
                 <div>
-                    <h5 class="fw-bold mb-0 d-flex align-items-center gap-2 text-white">
-                        <i class="fas fa-boxes-stacked text-gold"></i> Product Availability
+                    <h5 class="fw-bold mb-0 d-flex align-items-center gap-2" style="color: var(--text-primary);">
+                        <i class="fas fa-boxes-stacked" style="color: var(--accent-primary);"></i> Product Availability
                     </h5>
                 </div>
                 <div class="d-flex flex-wrap align-items-center gap-2">
-                    <button id="btn-transfer-product" class="btn btn-sb-gold px-3 py-2 fw-bold text-dark fs-6 text-nowrap d-none align-items-center gap-2 shadow" onclick="openTransferModal()">
+                    <button id="btn-transfer-product" class="btn btn-sb-neutral px-3 py-2 fw-semibold text-nowrap d-none align-items-center gap-2" onclick="openTransferModal()">
                         <i class="fas fa-truck-fast"></i> Transfer Product
                     </button>
-                    <button id="btn-produce-product" class="btn btn-sb-gold px-4 py-2 fw-bold text-dark fs-6 text-nowrap d-none align-items-center gap-2 shadow" data-bs-toggle="modal" data-bs-target="#produceModal">
+                    <button id="btn-produce-product" class="btn btn-sb-primary px-3 py-2 fw-semibold text-nowrap d-none align-items-center gap-2" data-bs-toggle="modal" data-bs-target="#produceModal">
                         <i class="fas fa-kitchen-set"></i> Produce Items
                     </button>
                 </div>
@@ -359,9 +365,9 @@
                     <div class="d-flex align-items-center justify-content-between h-100 w-100 min-w-0">
                         <div class="d-flex flex-column justify-content-center min-w-0">
                             <span class="kpi-label">Optimal Stock</span>
-                            <h2 class="stat-value tabular-nums mb-0" id="pw-kpi-in" style="color: var(--sb-success);">0</h2>
+                            <h2 class="stat-value tabular-nums mb-0" id="pw-kpi-in">0</h2>
                         </div>
-                        <div class="kpi-icon-container" style="background-color: var(--sb-success-bg); color: var(--sb-success);">
+                        <div class="kpi-icon-container">
                             <i class="fas fa-check-circle"></i>
                         </div>
                     </div>
@@ -372,9 +378,9 @@
                     <div class="d-flex align-items-center justify-content-between h-100 w-100 min-w-0">
                         <div class="d-flex flex-column justify-content-center min-w-0">
                             <span class="kpi-label">Low Stock</span>
-                            <h2 class="stat-value tabular-nums mb-0" id="pw-kpi-low" style="color: var(--sb-warning);">0</h2>
+                            <h2 class="stat-value tabular-nums mb-0" id="pw-kpi-low">0</h2>
                         </div>
-                        <div class="kpi-icon-container" style="background-color: var(--sb-warning-bg); color: var(--sb-warning);">
+                        <div class="kpi-icon-container">
                             <i class="fas fa-exclamation-triangle"></i>
                         </div>
                     </div>
@@ -385,9 +391,9 @@
                     <div class="d-flex align-items-center justify-content-between h-100 w-100 min-w-0">
                         <div class="d-flex flex-column justify-content-center min-w-0">
                             <span class="kpi-label">CRITICAL / OUT OF STOCK</span>
-                            <h2 class="stat-value tabular-nums mb-0" id="pw-kpi-crit" style="color: var(--sb-danger);">0</h2>
+                            <h2 class="stat-value tabular-nums mb-0" id="pw-kpi-crit">0</h2>
                         </div>
-                        <div class="kpi-icon-container" style="background-color: var(--sb-danger-bg); color: var(--sb-danger);">
+                        <div class="kpi-icon-container">
                             <i class="fas fa-times-circle"></i>
                         </div>
                     </div>
@@ -398,9 +404,9 @@
                     <div class="d-flex align-items-center justify-content-between h-100 w-100 min-w-0">
                         <div class="d-flex flex-column justify-content-center min-w-0">
                             <span class="kpi-label">Total Available Units</span>
-                            <h2 class="stat-value tabular-nums mb-0" id="pw-kpi-total" style="color: var(--sb-gold);">0</h2>
+                            <h2 class="stat-value tabular-nums mb-0" id="pw-kpi-total">0</h2>
                         </div>
-                        <div class="kpi-icon-container" style="background-color: rgba(212,154,61,0.15); color: var(--sb-gold);">
+                        <div class="kpi-icon-container">
                             <i class="fas fa-cubes-stacked"></i>
                         </div>
                     </div>
@@ -430,7 +436,7 @@
                 </div>
                 <div class="col-12 col-md-3 text-md-end">
                     <div class="d-flex flex-wrap align-items-center justify-content-md-end gap-2">
-                        <span id="pw-count-badge" class="badge" style="background-color: var(--sb-gold-subtle); color: var(--sb-espresso-dark); border: 1px solid rgba(212,154,61,0.3); font-size: 0.8rem; padding: 6px 12px;">
+                        <span id="pw-count-badge" class="badge badge-sb-neutral" style="font-size: 0.78rem; padding: 6px 12px;">
                             Showing 0 items
                         </span>
                         <select id="pw-per-page-select" class="form-select form-select-sm" style="width: auto;" onchange="onPWPerPageChange(this.value)">
@@ -456,9 +462,9 @@
                 <div class="d-flex flex-wrap align-items-center gap-2" id="pw-status-pills">
                     <span class="small text-muted me-1 fw-bold">Status:</span>
                     <button type="button" class="filter-pill-btn active" data-status="all" onclick="setPWStatus('all', this)">All</button>
-                    <button type="button" class="filter-pill-btn" data-status="In Stock" onclick="setPWStatus('In Stock', this)"><span class="badge rounded-circle bg-success p-0" style="width:7px;height:7px;display:inline-block;"></span>In Stock</button>
-                    <button type="button" class="filter-pill-btn" data-status="Low Stock" onclick="setPWStatus('Low Stock', this)"><span class="badge rounded-circle bg-warning p-0" style="width:7px;height:7px;display:inline-block;"></span>Low Stock</button>
-                    <button type="button" class="filter-pill-btn" data-status="Critical" onclick="setPWStatus('Critical', this)"><span class="badge rounded-circle bg-danger p-0" style="width:7px;height:7px;display:inline-block;"></span>Critical / Out of Stock</button>
+                    <button type="button" class="filter-pill-btn" data-status="In Stock" onclick="setPWStatus('In Stock', this)"><span class="badge rounded-circle p-0" style="width:7px;height:7px;display:inline-block;background-color:#15803D;"></span>In Stock</button>
+                    <button type="button" class="filter-pill-btn" data-status="Low Stock" onclick="setPWStatus('Low Stock', this)"><span class="badge rounded-circle p-0" style="width:7px;height:7px;display:inline-block;background-color:#D97706;"></span>Low Stock</button>
+                    <button type="button" class="filter-pill-btn" data-status="Critical" onclick="setPWStatus('Critical', this)"><span class="badge rounded-circle p-0" style="width:7px;height:7px;display:inline-block;background-color:#DC2626;"></span>Critical / Out of Stock</button>
                 </div>
             </div>
         </div>
@@ -498,14 +504,14 @@
 
     <!-- TAB 2: Bill of Materials -->
     <div class="tab-pane fade" id="bom">
-        <div class="card sb-card border-0 mb-4 overflow-hidden" style="background: linear-gradient(135deg, var(--sb-espresso-dark) 0%, var(--sb-espresso) 100%); color: #FAF7F2; border: 1px solid rgba(212,154,61,0.25);">
-            <div class="card-body p-4 d-flex justify-content-between align-items-center flex-wrap gap-3">
+        <div class="card sb-card mb-4 overflow-hidden" style="background: var(--bg-subtle); color: var(--text-primary); border: 1px solid var(--border-subtle) !important;">
+            <div class="card-body p-3 p-md-4 d-flex justify-content-between align-items-center flex-wrap gap-3">
                 <div>
-                    <h5 class="fw-bold mb-0 d-flex align-items-center gap-2 text-white">
-                        <i class="fas fa-receipt text-gold"></i> Bill-of-Materials Configuration
+                    <h5 class="fw-bold mb-0 d-flex align-items-center gap-2" style="color: var(--text-primary);">
+                        <i class="fas fa-receipt" style="color: var(--accent-primary);"></i> Bill-of-Materials Configuration
                     </h5>
                 </div>
-                <button class="btn btn-sb-gold px-4 py-2 fw-bold text-dark fs-6 text-nowrap d-inline-flex align-items-center gap-2 shadow" onclick="openCreateBOMModal()">
+                <button class="btn btn-sb-primary px-3 py-2 fw-semibold text-nowrap d-inline-flex align-items-center gap-2" onclick="openCreateBOMModal()">
                     <i class="fas fa-plus"></i> Add Product
                 </button>
             </div>
@@ -532,7 +538,7 @@
                     </div>
                 </div>
                 <div class="col-12 col-md-3 text-md-end">
-                    <span id="bom-count-badge" class="badge" style="background-color: var(--sb-gold-subtle); color: var(--sb-espresso-dark); border: 1px solid rgba(212,154,61,0.3); font-size: 0.8rem; padding: 6px 12px;">
+                    <span id="bom-count-badge" class="badge badge-sb-neutral" style="font-size: 0.78rem; padding: 6px 12px;">
                         Showing 0 of 0 recipes
                     </span>
                 </div>
@@ -551,9 +557,9 @@
                     <div class="d-flex align-items-center justify-content-between h-100 w-100 min-w-0">
                         <div class="d-flex flex-column justify-content-center min-w-0">
                             <span class="kpi-label">Critical Actions</span>
-                            <h2 class="stat-value tabular-nums mb-0" id="kpi-pa-crit" style="color: var(--sb-danger);">0</h2>
+                            <h2 class="stat-value tabular-nums mb-0" id="kpi-pa-crit">0</h2>
                         </div>
-                        <div class="kpi-icon-container" style="background-color: var(--sb-danger-bg); color: var(--sb-danger);">
+                        <div class="kpi-icon-container">
                             <i class="fas fa-radiation"></i>
                         </div>
                     </div>
@@ -564,9 +570,9 @@
                     <div class="d-flex align-items-center justify-content-between h-100 w-100 min-w-0">
                         <div class="d-flex flex-column justify-content-center min-w-0">
                             <span class="kpi-label">High Priority Actions</span>
-                            <h2 class="stat-value tabular-nums mb-0" id="kpi-pa-high" style="color: var(--sb-warning);">0</h2>
+                            <h2 class="stat-value tabular-nums mb-0" id="kpi-pa-high">0</h2>
                         </div>
-                        <div class="kpi-icon-container" style="background-color: var(--sb-warning-bg); color: var(--sb-warning);">
+                        <div class="kpi-icon-container">
                             <i class="fas fa-triangle-exclamation"></i>
                         </div>
                     </div>
@@ -577,9 +583,9 @@
         <!-- AI Recommendations Grid -->
         <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
             <h6 class="fw-bold text-title mb-0 d-flex align-items-center gap-2">
-                <i class="fas fa-wand-magic-sparkles text-gold"></i> Restock Recommendations
+                <i class="fas fa-wand-magic-sparkles" style="color: var(--accent-primary);"></i> Restock Recommendations
             </h6>
-            <button class="btn btn-sm btn-sb-gold fw-bold shadow-sm d-inline-flex align-items-center gap-2" id="btn-run-ai" onclick="generatePrescriptions()">
+            <button class="btn btn-sm btn-sb-primary fw-semibold shadow-sm d-inline-flex align-items-center gap-2" id="btn-run-ai" onclick="generatePrescriptions()">
                 <i class="fas fa-magic"></i> Run AI Analysis
             </button>
         </div>
@@ -588,13 +594,13 @@
                 All Directives <span class="badge-pill-count" id="pa-count-all">0</span>
             </button>
             <button type="button" class="filter-pill-btn" data-filter="procure" onclick="setPrescriptiveFilter('procure', this)">
-                <i class="fas fa-boxes-packing text-success"></i> Procure <span class="badge-pill-count" id="pa-count-procure">0</span>
+                <i class="fas fa-boxes-packing" style="color: #047857;"></i> Procure <span class="badge-pill-count" id="pa-count-procure">0</span>
             </button>
             <button type="button" class="filter-pill-btn" data-filter="produce" onclick="setPrescriptiveFilter('produce', this)">
-                <i class="fas fa-kitchen-set text-warning"></i> Produce <span class="badge-pill-count" id="pa-count-produce">0</span>
+                <i class="fas fa-kitchen-set" style="color: #B45309;"></i> Produce <span class="badge-pill-count" id="pa-count-produce">0</span>
             </button>
             <button type="button" class="filter-pill-btn" data-filter="dispatch" onclick="setPrescriptiveFilter('dispatch', this)">
-                <i class="fas fa-truck-fast text-primary"></i> Dispatch <span class="badge-pill-count" id="pa-count-dispatch">0</span>
+                <i class="fas fa-truck-fast" style="color: #1D4ED8;"></i> Dispatch <span class="badge-pill-count" id="pa-count-dispatch">0</span>
             </button>
         </div>
         <div class="row g-3 mb-5" id="prescriptive-actions-container">
@@ -810,8 +816,8 @@
                             <option value="7">Cuenca</option>
                         </select>
                         <div id="produce-branch-static" class="d-none">
-                            <span class="badge" style="background-color: var(--sb-gold-subtle); color: var(--sb-espresso-dark); border: 1px solid rgba(212,154,61,0.4); padding: 8px 14px; font-size: 0.9rem;">
-                                <i class="fas fa-store me-1 text-gold"></i> <span id="produce-branch-name-label">Branch</span>
+                            <span class="badge badge-sb-neutral" style="padding: 8px 14px; font-size: 0.9rem;">
+                                <i class="fas fa-store me-1" style="color: var(--accent-primary);"></i> <span id="produce-branch-name-label">Branch</span>
                             </span>
                         </div>
                     </div>
@@ -863,18 +869,12 @@
                 <form id="transferProductForm" onsubmit="submitProductTransfer(event)">
                     <div class="mb-3" id="transfer-source-wrapper">
                         <label class="form-label fw-bold text-title small">Source Branch (Hub)</label>
-                        <select id="transfer-source-branch-id" class="form-select" onchange="onTransferSourceChanged()">
+                        <select id="transfer-source-branch-id" class="form-select d-none" aria-hidden="true">
                             <option value="1" selected>Ibaan (Main Hub)</option>
-                            <option value="2">Padre Garcia</option>
-                            <option value="3">San Jose</option>
-                            <option value="4">Sampaguita</option>
-                            <option value="5">South Supermarket Lipa</option>
-                            <option value="6">San Antonio Quezon</option>
-                            <option value="7">Cuenca</option>
                         </select>
-                        <div id="transfer-source-static" class="d-none">
-                            <span class="badge" style="background-color: var(--sb-gold-subtle); color: var(--sb-espresso-dark); border: 1px solid rgba(212,154,61,0.4); padding: 8px 14px; font-size: 0.9rem;">
-                                <i class="fas fa-warehouse me-1 text-gold"></i> <span id="transfer-source-name-label">Ibaan (Main Hub)</span>
+                        <div id="transfer-source-static">
+                            <span class="badge badge-sb-neutral" style="padding: 8px 14px; font-size: 0.9rem;">
+                                <i class="fas fa-warehouse me-1" style="color: var(--accent-primary);"></i> <span id="transfer-source-name-label">Ibaan (Main Hub)</span>
                             </span>
                         </div>
                     </div>
@@ -908,7 +908,7 @@
                     <div class="mb-3">
                         <div class="d-flex justify-content-between align-items-center mb-1">
                             <label class="form-label fw-bold text-title small mb-0">Select Finished Product</label>
-                            <span id="transfer-stock-badge" class="badge" style="background-color: var(--sb-gold-subtle); color: var(--sb-espresso-dark); border: 1px solid rgba(212,154,61,0.3);">Available: --</span>
+                            <span id="transfer-stock-badge" class="badge badge-sb-neutral">Available: --</span>
                         </div>
                         <select id="transfer-product-id" class="form-select" required onchange="onTransferProductSelected()">
                             <option value="">-- Choose Product to Transfer --</option>
@@ -961,8 +961,8 @@
                             <option value="7">Cuenca</option>
                         </select>
                         <div id="req-branch-static" class="d-none">
-                            <span class="badge" style="background-color: var(--sb-gold-subtle); color: var(--sb-espresso-dark); border: 1px solid rgba(212,154,61,0.4); padding: 8px 14px; font-size: 0.9rem;">
-                                <i class="fas fa-store me-1 text-gold"></i> <span id="req-branch-name-label">Assigned Branch</span>
+                            <span class="badge badge-sb-neutral" style="padding: 8px 14px; font-size: 0.9rem;">
+                                <i class="fas fa-store me-1" style="color: var(--accent-primary);"></i> <span id="req-branch-name-label">Assigned Branch</span>
                             </span>
                         </div>
                     </div>
@@ -983,7 +983,7 @@
                     <div class="mb-3">
                         <div class="d-flex justify-content-between align-items-center mb-1">
                             <label class="form-label fw-bold text-title small mb-0">Select Finished Product</label>
-                            <span id="req-stock-badge" class="badge" style="background-color: var(--sb-gold-subtle); color: var(--sb-espresso-dark); border: 1px solid rgba(212,154,61,0.3);">Current: --</span>
+                            <span id="req-stock-badge" class="badge badge-sb-neutral">Current: --</span>
                         </div>
                         <select id="req-product-select" class="form-select" required onchange="onRequestProductSelected()">
                             <option value="">-- Choose Product to Request --</option>
@@ -1313,7 +1313,7 @@
                     <h5 class="modal-title fw-bold text-white d-flex align-items-center gap-2" id="baModalTitle">
                         <i class="fas fa-store-slash text-gold"></i> Branch Catalog & Product Assignment
                     </h5>
-                    <small class="text-muted">Configure which finished products and categories are stocked and sold at each satellite branch.</small>
+                    <small style="color: #CFC4BC;">Configure which finished products and categories are stocked and sold at each satellite branch.</small>
                 </div>
                 <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
@@ -1364,7 +1364,7 @@
 
                 <!-- Assignment Stats Badge -->
                 <div class="d-flex justify-content-between align-items-center mb-2 px-1 flex-wrap gap-2">
-                    <span id="ba-assigned-badge" class="badge" style="background-color: var(--sb-gold-subtle); color: var(--sb-espresso-dark); border: 1px solid rgba(212,154,61,0.3); font-size: 0.85rem; padding: 6px 14px;">
+                    <span id="ba-assigned-badge" class="badge badge-sb-neutral" style="font-size: 0.82rem; padding: 6px 14px;">
                         Assigned: 0 / 0 Products
                     </span>
                     <small class="text-muted"><i class="fas fa-info-circle text-primary me-1"></i>Assigned products appear immediately on the branch POS catalog.</small>
@@ -1376,25 +1376,34 @@
                         <table class="table table-hover align-middle mb-0">
                             <thead class="table-light sticky-top" style="z-index: 1;">
                                 <tr>
+                                    <th style="width: 44px;" class="ps-3">
+                                        <input type="checkbox" id="ba-select-all-visible" class="form-check-input" title="Select or deselect all filtered products" onchange="toggleAllVisibleBranchAssignments(this.checked)">
+                                    </th>
                                     <th>Product Name</th>
                                     <th>Category</th>
                                     <th>Selling Price</th>
                                     <th>Branch Display Stock</th>
                                     <th class="text-center">POS Catalog Status</th>
-                                    <th class="text-end pe-4">Assignment Action</th>
+                                    <th class="text-end pe-4">Quick Action</th>
                                 </tr>
                             </thead>
                             <tbody id="ba-table-tbody">
                                 <tr>
-                                    <td colspan="6" class="text-center py-4 text-muted">Loading assignment catalog...</td>
+                                    <td colspan="7" class="text-center py-4 text-muted">Loading assignment catalog...</td>
                                 </tr>
                             </tbody>
                         </table>
                     </div>
                 </div>
             </div>
-            <div class="modal-footer bg-white border-top">
-                <button type="button" class="btn btn-sb-espresso fw-bold px-4" data-bs-dismiss="modal">Close</button>
+            <div class="modal-footer bg-white border-top d-flex justify-content-between align-items-center flex-wrap gap-2">
+                <small id="ba-pending-summary" class="text-muted fw-semibold">Select products via checkboxes and click Save Catalog Changes, or use Quick Actions.</small>
+                <div class="d-flex align-items-center gap-2">
+                    <button type="button" class="btn btn-outline-secondary fw-bold px-3" data-bs-dismiss="modal">Close</button>
+                    <button type="button" id="btn-ba-save-catalog" class="btn btn-sb-gold text-dark fw-bold px-4 shadow-sm d-inline-flex align-items-center gap-2" onclick="submitBranchCatalogAssignment()">
+                        <i class="fas fa-save"></i> Save Catalog Changes
+                    </button>
+                </div>
             </div>
         </div>
     </div>
@@ -1419,8 +1428,9 @@
     window.currentUserRole = "{{ request.user.role|default:'' }}";
     window.currentUserBranchId = {{ request.user.branch.branch_ID|default:'null' }};
     window.currentUserBranchName = "{{ request.user.branch.name|default:''|escapejs }}";
-    window.isOwner = ("{{ request.user.role }}" === "Business Owner" || {{ request.user.is_superuser|yesno:"true,false" }} || "{{ request.user.role }}" === "System Administrator");
-    window.isOwnerOrHub = (window.isOwner || window.currentUserBranchId === 1 || (window.currentUserBranchName || '').toLowerCase().includes('ibaan'));
+    window.currentUserBranchIsHub = {{ request.user.branch.main_hub|yesno:"true,false"|default:"false" }};
+    window.isOwner = ("{{ request.user.role }}" === "Business Owner" || {{ request.user.is_superuser|yesno:"true,false" }} || "{{ request.user.role }}" === "System Administrator" || "{{ request.user.role }}" === "Admin");
+    window.isOwnerOrHub = (window.isOwner || (window.currentUserRole === "Branch Manager" && Boolean(window.currentUserBranchIsHub)));
     window.cachedProductWatch = [];
 
     async function initializeRBACUI() {
@@ -1438,8 +1448,13 @@
                 window.currentUserRole = user.role;
                 window.currentUserBranchId = user.branch_id;
                 window.currentUserBranchName = user.branch || '';
-                window.isOwner = (user.role === 'Business Owner' || user.is_superuser || user.role === 'System Administrator');
-                window.isOwnerOrHub = (window.isOwner || user.branch_id === 1 || (user.branch && user.branch.toLowerCase().includes('ibaan')));
+                if (typeof user.is_main_hub === 'boolean') {
+                    window.currentUserBranchIsHub = user.is_main_hub;
+                } else {
+                    window.currentUserBranchIsHub = (user.branch_id === 1 || (user.branch && user.branch.toLowerCase().includes('ibaan')));
+                }
+                window.isOwner = (user.role === 'Business Owner' || user.is_superuser || user.role === 'System Administrator' || user.role === 'Admin');
+                window.isOwnerOrHub = (window.isOwner || (user.role === 'Branch Manager' && Boolean(window.currentUserBranchIsHub)));
             }
             
             const branchFilter = document.getElementById('branch-filter');
@@ -1452,7 +1467,7 @@
             const transferSourceStatic = document.getElementById('transfer-source-static');
             const transferSourceLabel = document.getElementById('transfer-source-name-label');
 
-            // Transfer Product Button Visibility (Main Hub & Owner only)
+            // Transfer Product Button Visibility (Business Owner, System Admin & Ibaan Main Hub Manager only)
             if (btnTransfer) {
                 if (window.isOwnerOrHub) {
                     btnTransfer.classList.remove('d-none');
@@ -1463,7 +1478,7 @@
                 }
             }
 
-            // Produce Product Button Visibility (Main Hub & Owner only)
+            // Produce Product Button Visibility (Business Owner, System Admin & Ibaan Main Hub Manager only)
             if (btnProduce) {
                 if (window.isOwnerOrHub) {
                     btnProduce.classList.remove('d-none');
@@ -1474,10 +1489,10 @@
                 }
             }
 
-            // Branch Assignment Button Visibility (Main Hub & Owner only)
+            // Branch Assignment Button Visibility (Strictly Business Owner & System Admin only)
             const btnBranchAssign = document.getElementById('btn-branch-assignment');
             if (btnBranchAssign) {
-                if (window.isOwnerOrHub) {
+                if (window.isOwner) {
                     btnBranchAssign.classList.remove('d-none');
                     btnBranchAssign.classList.add('d-inline-flex');
                 } else {
@@ -1498,12 +1513,19 @@
                 }
             }
 
+            if (transferSourceSelect) {
+                transferSourceSelect.classList.add('d-none');
+                transferSourceSelect.value = '1';
+            }
+            if (transferSourceStatic) {
+                transferSourceStatic.classList.remove('d-none');
+                if (transferSourceLabel) transferSourceLabel.innerText = 'Ibaan (Main Hub)';
+            }
+
             if (user.role === 'Business Owner' || user.is_superuser) {
                 if (branchFilter) branchFilter.classList.remove('d-none');
                 if (produceBranchSelect) produceBranchSelect.classList.remove('d-none');
                 if (produceBranchStatic) produceBranchStatic.classList.add('d-none');
-                if (transferSourceSelect) transferSourceSelect.classList.remove('d-none');
-                if (transferSourceStatic) transferSourceStatic.classList.add('d-none');
             } else {
                 if (branchFilter) {
                     branchFilter.classList.add('d-none');
@@ -1516,14 +1538,6 @@
                 if (produceBranchStatic) {
                     produceBranchStatic.classList.remove('d-none');
                     if (produceBranchLabel) produceBranchLabel.innerText = user.branch || 'Assigned Branch';
-                }
-                if (transferSourceSelect) {
-                    transferSourceSelect.classList.add('d-none');
-                    if (user.branch_id) transferSourceSelect.value = user.branch_id;
-                }
-                if (transferSourceStatic) {
-                    transferSourceStatic.classList.remove('d-none');
-                    if (transferSourceLabel) transferSourceLabel.innerText = user.branch || 'Ibaan (Main Hub)';
                 }
             }
         } catch (e) { console.error("RBAC check failed", e); }
@@ -2013,12 +2027,14 @@
             const noticeEl = document.getElementById('satellite-hub-notice');
             const btnAddIngHeader = document.getElementById('btn-add-ingredient-header');
             const btnProduce = document.getElementById('btn-produce-product');
+            const btnTransfer = document.getElementById('btn-transfer-product');
             const tabTracker = document.getElementById('tab-li-tracker');
             const trackerPane = document.getElementById('tracker');
             const tabBOM = document.getElementById('tab-li-bom');
 
             const showRawTracker = !data.is_satellite_branch || data.has_raw_ingredients;
 
+            window.isLastLoadSatellite = Boolean(data.is_satellite_branch);
             if (data.is_satellite_branch) {
                 if (noticeEl) {
                     if (data.has_raw_ingredients) {
@@ -2036,6 +2052,10 @@
                 if (btnProduce) {
                     btnProduce.classList.add('d-none');
                     btnProduce.classList.remove('d-inline-flex');
+                }
+                if (btnTransfer) {
+                    btnTransfer.classList.add('d-none');
+                    btnTransfer.classList.remove('d-inline-flex');
                 }
                 if (tabTracker) {
                     tabTracker.classList.toggle('d-none', !showRawTracker);
@@ -2070,6 +2090,10 @@
                 if (btnProduce && window.isOwnerOrHub) {
                     btnProduce.classList.remove('d-none');
                     btnProduce.classList.add('d-inline-flex');
+                }
+                if (btnTransfer && window.isOwnerOrHub) {
+                    btnTransfer.classList.remove('d-none');
+                    btnTransfer.classList.add('d-inline-flex');
                 }
                 if (tabTracker) {
                     tabTracker.classList.remove('d-none');
@@ -2111,7 +2135,7 @@
                 category: 'produce',
                 label: (a && a.directive_badge) || 'Kitchen Production',
                 icon: 'fa-kitchen-set',
-                badgeStyle: 'background-color: #FEF3C7; color: #92400E; border: 1px solid rgba(217, 119, 6, 0.35);',
+                badgeClass: 'badge-sb-warning',
                 borderColor: '#D97706'
             };
         }
@@ -2120,16 +2144,16 @@
                 category: 'dispatch',
                 label: (a && a.directive_badge) || 'Branch Dispatch',
                 icon: 'fa-truck-fast',
-                badgeStyle: 'background-color: #E0E7FF; color: #3730A3; border: 1px solid rgba(79, 70, 229, 0.3);',
-                borderColor: '#4F46E5'
+                badgeClass: 'badge-sb-info',
+                borderColor: '#2563EB'
             };
         }
         return {
             category: 'procure',
             label: (a && a.directive_badge) || 'Procure Ingredient',
             icon: 'fa-boxes-packing',
-            badgeStyle: 'background-color: #D1FAE5; color: #065F46; border: 1px solid rgba(5, 150, 105, 0.3);',
-            borderColor: '#059669'
+            badgeClass: 'badge-sb-success',
+            borderColor: '#15803D'
         };
     }
 
@@ -2170,44 +2194,45 @@
             const just = a.justification || a.impact || "Evaluated by AI constraint model.";
             const isFlagged = String(a.status || '').includes('Flagged');
             const leftBorder = isFlagged ? '#DC2626' : meta.borderColor;
+            const statusPillClass = isFlagged ? 'badge-sb-danger' : 'badge-sb-warning';
 
             return `
             <div class="col-md-6" data-directive-category="${meta.category}">
-                <div class="card shadow-sm border-0 action-card h-100 p-3 d-flex flex-column" style="border-left-color: ${leftBorder} !important;">
+                <div class="card shadow-sm border action-card h-100 p-3 d-flex flex-column" style="border-left: 3px solid ${leftBorder} !important;">
                     <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
                         <div class="d-flex align-items-center flex-wrap gap-1 min-w-0">
-                            <span class="badge fw-bold d-inline-flex align-items-center gap-1" style="${meta.badgeStyle}">
+                            <span class="badge ${meta.badgeClass} fw-semibold d-inline-flex align-items-center gap-1">
                                 <i class="fas ${meta.icon}"></i>${meta.label}
                             </span>
-                            ${a.branch ? `<span class="badge" style="background-color: var(--sb-gold-subtle); color: var(--sb-espresso-dark); border: 1px solid rgba(212,154,61,0.3);"><i class="fas fa-store me-1"></i>${a.branch}</span>` : ''}
+                            ${a.branch ? `<span class="badge badge-sb-neutral"><i class="fas fa-store me-1"></i>${a.branch}</span>` : ''}
                         </div>
-                        <span class="badge bg-${a.color} ${a.color === 'warning' ? 'text-dark' : ''}">${a.status}</span>
+                        <span class="badge ${statusPillClass}">${a.status}</span>
                     </div>
-                    <p class="fw-bold mb-2">${a.description}</p>
+                    <p class="fw-bold mb-2" style="color: var(--text-primary);">${a.description}</p>
 
                     <!-- Key Prescriptive Attributes -->
                     <div class="d-flex flex-wrap gap-2 mb-2">
-                        <span class="badge bg-light text-dark border">
-                            <i class="fas fa-boxes me-1 text-gold"></i>Recommended Qty: <strong>${recQty.toLocaleString()}</strong>
+                        <span class="badge badge-sb-neutral">
+                            <i class="fas fa-boxes me-1" style="color: var(--text-secondary);"></i>Recommended Qty: <strong>${recQty.toLocaleString()}</strong>
                         </span>
-                        <span class="badge bg-light text-dark border">
-                            <i class="fas fa-calendar-day me-1 text-primary"></i>Order by: <strong>${recDate}</strong>
+                        <span class="badge badge-sb-neutral">
+                            <i class="fas fa-calendar-day me-1" style="color: var(--text-secondary);"></i>Order by: <strong>${recDate}</strong>
                         </span>
-                        <span class="badge bg-light text-dark border">
-                            <i class="fas fa-coins me-1 text-warning"></i>Est. Cost: <strong>₱${estCost.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}</strong>
+                        <span class="badge badge-sb-neutral">
+                            <i class="fas fa-coins me-1" style="color: var(--brand-amber);"></i>Est. Cost: <strong>₱${estCost.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}</strong>
                         </span>
                     </div>
 
                     <!-- Plain-Language Constraint Justification -->
-                    <div class="p-2 rounded bg-light border-start border-3 border-warning small text-muted mb-3">
-                        <i class="fas fa-circle-info text-warning me-1"></i><strong>Justification:</strong> ${just}
+                    <div class="p-2 rounded border-start border-3 small mb-3" style="background: var(--bg-subtle); border-left-color: var(--sb-border) !important; color: var(--text-secondary);">
+                        <i class="fas fa-circle-info me-1" style="color: var(--text-muted);"></i><strong>Justification:</strong> ${just}
                     </div>
 
                     <div class="mt-auto d-flex flex-wrap justify-content-end gap-2 pt-2 border-top">
-                        <button class="btn btn-sm btn-success fw-bold px-3" onclick="executePrescription(${a.id}, 'Approve')">
+                        <button class="btn btn-sm btn-sb-approve fw-semibold px-3" onclick="executePrescription(${a.id}, 'Approve')">
                             <i class="fas fa-check me-1"></i>Approve
                         </button>
-                        <button class="btn btn-sm btn-outline-danger fw-bold px-3" onclick="openOverrideModal(${a.id})">
+                        <button class="btn btn-sm btn-sb-neutral fw-semibold px-3" onclick="openOverrideModal(${a.id})">
                             <i class="fas fa-sliders me-1"></i>Override
                         </button>
                     </div>
@@ -2276,16 +2301,16 @@
             const costVal = Number(h.est_cost || 0);
             const isOver = h.is_overridden || h.status === 'Overridden';
             const statusBadge = isOver 
-                ? '<span class="badge bg-danger">Overridden</span>' 
-                : '<span class="badge bg-success">Approved</span>';
+                ? '<span class="badge badge-sb-danger">Overridden</span>' 
+                : '<span class="badge badge-sb-success">Approved</span>';
             const reason = h.override_reason || (isOver ? "Manager quantity adjusted." : "Approved without override.");
 
             return `
             <tr>
-                <td><span class="badge bg-light text-dark border"><i class="fas fa-store me-1 text-gold"></i>${bName}</span></td>
+                <td><span class="badge badge-sb-neutral"><i class="fas fa-store me-1" style="color: var(--accent-primary);"></i>${bName}</span></td>
                 <td><strong>${item}</strong> <small class="text-muted d-block">${dir}</small></td>
                 <td class="text-end tabular-nums text-muted">${aiQ.toFixed(2)}</td>
-                <td class="text-end tabular-nums fw-bold ${isOver ? 'text-danger' : 'text-success'}">${finalQ.toFixed(2)}</td>
+                <td class="text-end tabular-nums fw-bold" style="color: ${isOver ? 'var(--sb-danger-text)' : 'var(--sb-success-text)'};">${finalQ.toFixed(2)}</td>
                 <td class="text-end tabular-nums">₱${costVal.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}</td>
                 <td class="text-center">${statusBadge}</td>
                 <td class="small text-muted" style="max-width: 320px;">${reason}</td>
@@ -2373,29 +2398,29 @@
     window.getStatusBadgeHtml = function(status) {
         const s = String(status || '').trim();
         if (s === 'Out of Stock') {
-            return `<span class="badge status-badge status-critical" style="background-color: var(--sb-danger-bg, #FEF2F2) !important; color: var(--sb-danger-text, #DC2626) !important; border: 1px solid rgba(220, 38, 38, 0.25) !important;">Out of Stock</span>`;
+            return `<span class="badge status-badge status-critical badge-sb-danger">Out of Stock</span>`;
         }
         if (s === 'Critical') {
-            return `<span class="badge status-badge status-critical" style="background-color: var(--sb-danger-bg, #FEF2F2) !important; color: var(--sb-danger-text, #DC2626) !important; border: 1px solid rgba(220, 38, 38, 0.25) !important;">Critical</span>`;
+            return `<span class="badge status-badge status-critical badge-sb-danger">Critical</span>`;
         }
         if (s === 'Low Stock') {
-            return `<span class="badge status-badge status-low" style="background-color: var(--sb-warning-bg, #FEF3C7) !important; color: var(--sb-warning-text, #D97706) !important; border: 1px solid rgba(217, 119, 6, 0.25) !important;">Low Stock</span>`;
+            return `<span class="badge status-badge status-low badge-sb-warning">Low Stock</span>`;
         }
         if (s === 'Expiring Soon') {
-            return `<span class="badge status-badge status-expiring" style="background-color: #FFEDD5 !important; color: #9A3412 !important; border: 1px solid rgba(234, 88, 12, 0.25) !important;">Expiring Soon</span>`;
+            return `<span class="badge status-badge status-expiring badge-sb-expiring">Expiring Soon</span>`;
         }
-        return `<span class="badge status-badge status-instock" style="background-color: var(--sb-success-bg, #ECFDF5) !important; color: var(--sb-success-text, #059669) !important; border: 1px solid rgba(5, 150, 105, 0.25) !important;">In Stock</span>`;
+        return `<span class="badge status-badge status-instock badge-sb-success">In Stock</span>`;
     };
 
     window.renderStockStatusCell = function(item) {
         const stockHtml = getStatusBadgeHtml(item.status);
         let expiryHtml = '';
         if (item.is_expired) {
-            expiryHtml = `<span class="badge status-badge status-critical" style="background-color: var(--sb-danger-bg, #FEF2F2) !important; color: var(--sb-danger-text, #DC2626) !important; border: 1px solid rgba(220, 38, 38, 0.25) !important;"><i class="fas fa-circle-xmark me-1"></i>Expired</span>`;
+            expiryHtml = `<span class="badge status-badge status-critical badge-sb-danger"><i class="fas fa-circle-xmark me-1"></i>Expired</span>`;
         } else if (item.is_expiring_soon) {
             const d = item.days_until_expiry;
             const expLabel = (d === 0) ? 'Expiring Today' : (typeof d === 'number' && d > 0 ? `Expiring in ${d}d` : 'Expiring Soon');
-            expiryHtml = `<span class="badge status-badge status-expiring" style="background-color: #FFEDD5 !important; color: #9A3412 !important; border: 1px solid rgba(234, 88, 12, 0.25) !important;"><i class="fas fa-clock me-1"></i>${expLabel}</span>`;
+            expiryHtml = `<span class="badge status-badge status-expiring badge-sb-expiring"><i class="fas fa-clock me-1"></i>${expLabel}</span>`;
         }
         return expiryHtml
             ? `<div class="d-flex flex-wrap align-items-center gap-1">${stockHtml}${expiryHtml}</div>`
@@ -2642,18 +2667,18 @@
                 const pendingReq = getPendingIngredientRestock(i.ingredient_id, i.branch_id);
                 if (pendingReq) {
                     const reqQty = pendingReq.requested_quantity || pendingReq.qty || 0;
-                    actionHtml = `<span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle px-2 py-1 me-1"><i class="fas fa-clock me-1"></i>⏳ Requested (${reqQty})</span><button class="btn btn-sm btn-sb-outline-gold fw-bold" onclick="openAdjustModal('ingredient', ${i.id}, '${safeName}', ${i.quantity})"><i class="fas fa-sliders me-1"></i>Adjust</button>`;
+                    actionHtml = `<span class="badge badge-sb-warning px-2 py-1 me-1"><i class="fas fa-clock me-1"></i>Requested (${reqQty})</span><button class="btn btn-sm btn-sb-neutral fw-semibold" onclick="openAdjustModal('ingredient', ${i.id}, '${safeName}', ${i.quantity})"><i class="fas fa-sliders me-1"></i>Adjust</button>`;
                 } else {
-                    actionHtml = `<button class="btn btn-sm btn-sb-outline-gold fw-bold" onclick="openAdjustModal('ingredient', ${i.id}, '${safeName}', ${i.quantity})"><i class="fas fa-sliders me-1"></i>Adjust</button>`;
+                    actionHtml = `<button class="btn btn-sm btn-sb-neutral fw-semibold" onclick="openAdjustModal('ingredient', ${i.id}, '${safeName}', ${i.quantity})"><i class="fas fa-sliders me-1"></i>Adjust</button>`;
                 }
             } else {
-                actionHtml = `<button class="btn btn-sm btn-sb-outline-gold fw-bold" onclick="openAdjustModal('ingredient', ${i.id}, '${safeName}', ${i.quantity})"><i class="fas fa-sliders me-1"></i>Adjust</button>`;
+                actionHtml = `<button class="btn btn-sm btn-sb-neutral fw-semibold" onclick="openAdjustModal('ingredient', ${i.id}, '${safeName}', ${i.quantity})"><i class="fas fa-sliders me-1"></i>Adjust</button>`;
             }
 
             return `
             <tr>
                 <td class="fw-bold text-title">${i.ingredient_name}</td>
-                <td><span class="badge" style="background-color: var(--sb-gold-subtle); color: var(--sb-espresso); border: 1px solid rgba(212,154,61,0.3);">${i.category}</span></td>
+                <td><span class="badge badge-sb-neutral">${i.category}</span></td>
                 <td class="text-muted small">${i.unit}</td>
                 <td class="fw-bold tabular-nums">${i.quantity}</td>
                 <td class="text-muted tabular-nums">${i.threshold}</td>
@@ -2897,10 +2922,10 @@
 
         tbody.innerHTML = products.map(p => {
             const isHubStock = (p.branch_id == 1 || (p.branch && p.branch.toLowerCase().includes('ibaan')));
-            const canTransfer = window.isOwnerOrHub && isHubStock && p.quantity > 0;
+            const canTransfer = Boolean(window.isOwnerOrHub) && !window.isLastLoadSatellite && isHubStock && p.quantity > 0;
             const safeName = p.product_name.replace(/'/g, "\\'");
             const transferBtn = canTransfer 
-                ? `<button class="btn btn-sm btn-sb-gold fw-bold me-1 text-dark" onclick="openTransferModal(${p.product_id}, '${safeName}', ${p.quantity})"><i class="fas fa-truck-fast me-1"></i>Transfer</button>`
+                ? `<button class="btn btn-sm btn-sb-neutral fw-semibold me-1" onclick="openTransferModal(${p.product_id}, '${safeName}', ${p.quantity})"><i class="fas fa-truck-fast me-1"></i>Transfer</button>`
                 : '';
 
             const isOwnerOrAdmin = (
@@ -2913,7 +2938,7 @@
             let actionHtml = '';
             if (isOwnerOrAdmin) {
                 // Owner / Admin: ONLY Transfer (if hub stock) + Adjust. Never show Request.
-                actionHtml = `${transferBtn}<button class="btn btn-sm btn-sb-outline-gold fw-bold" onclick="openAdjustModal('product', ${p.id}, '${safeName}', ${p.quantity})"><i class="fas fa-sliders me-1"></i>Adjust</button>`;
+                actionHtml = `${transferBtn}<button class="btn btn-sm btn-sb-neutral fw-semibold" onclick="openAdjustModal('product', ${p.id}, '${safeName}', ${p.quantity})"><i class="fas fa-sliders me-1"></i>Adjust</button>`;
             } else if (window.currentUserRole === 'Branch Manager') {
                 const pendingReq = getPendingProductRestock(p.product_id, p.branch_id);
                 const isLowOrCritical = ['Low Stock', 'Critical', 'Out of Stock'].includes(p.status);
@@ -2921,17 +2946,17 @@
                 if (pendingReq) {
                     // Case A: Item already has a Pending request
                     const reqQty = pendingReq.requested_quantity || pendingReq.qty || 0;
-                    actionHtml = `<span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle px-2 py-1 me-1"><i class="fas fa-clock me-1"></i>Requested (${reqQty})</span><button class="btn btn-sm btn-sb-outline-gold fw-bold" onclick="openAdjustModal('product', ${p.id}, '${safeName}', ${p.quantity})"><i class="fas fa-sliders me-1"></i>Adjust</button>`;
+                    actionHtml = `<span class="badge badge-sb-warning px-2 py-1 me-1"><i class="fas fa-clock me-1"></i>Requested (${reqQty})</span><button class="btn btn-sm btn-sb-neutral fw-semibold" onclick="openAdjustModal('product', ${p.id}, '${safeName}', ${p.quantity})"><i class="fas fa-sliders me-1"></i>Adjust</button>`;
                 } else if (isLowOrCritical && !isHubStock && !p.is_made_to_order) {
                     // Case B: Low Stock, Critical, or Out of Stock (and no pending request)
                     const suggestedQty = Math.max(5, Math.round((p.threshold * 2) - p.quantity));
-                    actionHtml = `<button class="btn btn-sm btn-sb-gold fw-bold me-1 text-dark" onclick="openRequestProductModal(${p.product_id}, '${safeName}', ${p.quantity}, ${p.threshold}, ${p.branch_id}, ${suggestedQty})"><i class="fas fa-paper-plane me-1"></i>Request</button><button class="btn btn-sm btn-sb-outline-gold fw-bold" onclick="openAdjustModal('product', ${p.id}, '${safeName}', ${p.quantity})"><i class="fas fa-sliders me-1"></i>Adjust</button>`;
+                    actionHtml = `<button class="btn btn-sm btn-sb-neutral fw-semibold me-1" onclick="openRequestProductModal(${p.product_id}, '${safeName}', ${p.quantity}, ${p.threshold}, ${p.branch_id}, ${suggestedQty})"><i class="fas fa-paper-plane me-1"></i>Request</button><button class="btn btn-sm btn-sb-neutral fw-semibold" onclick="openAdjustModal('product', ${p.id}, '${safeName}', ${p.quantity})"><i class="fas fa-sliders me-1"></i>Adjust</button>`;
                 } else {
                     // Case C: In Stock (or Made to Order / healthy stock)
-                    actionHtml = `<button class="btn btn-sm btn-sb-outline-gold fw-bold" onclick="openAdjustModal('product', ${p.id}, '${safeName}', ${p.quantity})"><i class="fas fa-sliders me-1"></i>Adjust</button>`;
+                    actionHtml = `<button class="btn btn-sm btn-sb-neutral fw-semibold" onclick="openAdjustModal('product', ${p.id}, '${safeName}', ${p.quantity})"><i class="fas fa-sliders me-1"></i>Adjust</button>`;
                 }
             } else {
-                actionHtml = `<button class="btn btn-sm btn-sb-outline-gold fw-bold" onclick="openAdjustModal('product', ${p.id}, '${safeName}', ${p.quantity})"><i class="fas fa-sliders me-1"></i>Adjust</button>`;
+                actionHtml = `<button class="btn btn-sm btn-sb-neutral fw-semibold" onclick="openAdjustModal('product', ${p.id}, '${safeName}', ${p.quantity})"><i class="fas fa-sliders me-1"></i>Adjust</button>`;
             }
 
             // Size tag parsing for badge display
@@ -2940,18 +2965,18 @@
             let sizeBadge = '';
             if (sizeMatch) {
                 displayName = p.product_name.replace(sizeMatch[0], '').trim();
-                sizeBadge = `<span class="badge bg-light text-dark border ms-1 fw-bold">${sizeMatch[1]}</span>`;
+                sizeBadge = `<span class="badge badge-sb-neutral ms-1 fw-semibold">${sizeMatch[1]}</span>`;
             }
 
             const typeBadge = p.is_made_to_order
-                ? `<span class="badge bg-warning-subtle text-dark border border-warning-subtle me-1" title="Made to order on demand from branch ingredients"><i class="fas fa-utensils me-1"></i>Made-to-Order</span>`
-                : `<span class="badge bg-primary-subtle text-primary border border-primary-subtle me-1" title="Pre-made finished goods"><i class="fas fa-birthday-cake me-1"></i>Pre-Made</span>`;
+                ? `<span class="badge badge-sb-warning me-1" title="Made to order on demand from branch ingredients"><i class="fas fa-utensils me-1"></i>Made-to-Order</span>`
+                : `<span class="badge badge-sb-neutral me-1" title="Pre-made finished goods"><i class="fas fa-birthday-cake me-1"></i>Pre-Made</span>`;
 
             const qtyUnit = p.is_made_to_order ? 'servings' : 'units';
 
             return `<tr>
                 <td class="fw-bold text-title">${displayName}${sizeBadge}</td>
-                <td>${typeBadge}<span class="badge" style="background-color: var(--sb-gold-subtle); color: var(--sb-espresso); border: 1px solid rgba(212,154,61,0.3);">${p.category}</span></td>
+                <td>${typeBadge}<span class="badge badge-sb-neutral">${p.category}</span></td>
                 <td class="fw-bold tabular-nums">₱${p.price.toFixed(2)}</td>
                 <td class="fw-bold tabular-nums">${p.quantity} <small class="text-muted fw-normal">${qtyUnit}</small></td>
                 <td class="text-muted tabular-nums">${p.threshold}</td>
@@ -3096,13 +3121,13 @@
                         <tr>
                             <td class="fw-bold text-title ps-3">${b.product}</td>
                             <td class="text-muted small">${b.ingredients}</td>
-                            <td class="text-danger small fw-bold">${b.deductions}</td>
-                            <td><span class="badge bg-success bg-opacity-25 text-success rounded-pill">Active</span></td>
+                            <td class="small fw-semibold" style="color: var(--text-primary);">${b.deductions}</td>
+                            <td><span class="badge badge-sb-success rounded-pill">Active</span></td>
                             <td class="text-end pe-4 text-nowrap">
-                                <button class="btn btn-sm btn-sb-outline-gold fw-bold me-2" onclick="openEditBOMModal(${b.id})">
+                                <button class="btn btn-sm btn-sb-neutral fw-semibold me-2" onclick="openEditBOMModal(${b.id})">
                                     <i class="fas fa-edit me-1"></i> Edit
                                 </button>
-                                <button class="btn btn-sm btn-outline-danger fw-bold" onclick="deleteProduct(${b.id}, '${b.product.replace(/'/g, "\\'")}')">
+                                <button class="btn btn-sm btn-sb-danger-soft fw-semibold" onclick="deleteProduct(${b.id}, '${b.product.replace(/'/g, "\\'")}')">
                                     <i class="fas fa-trash-alt me-1"></i> Delete
                                 </button>
                             </td>
@@ -3160,11 +3185,11 @@
             container.innerHTML = pendingList.map(req => {
                 const isProd = (req.type === 'Product' || req.item_type === 'Product Dispatch' || req.item_type === 'product');
                 const typeBadge = isProd
-                    ? `<span class="badge bg-primary bg-opacity-10 text-primary border border-primary border-opacity-25 me-1"><i class="fas fa-box me-1"></i>Product Dispatch</span>`
-                    : `<span class="badge bg-success bg-opacity-10 text-success border border-success border-opacity-25 me-1"><i class="fas fa-seedling me-1"></i>Ingredient Restock</span>`;
+                    ? `<span class="badge badge-sb-info me-1"><i class="fas fa-box me-1"></i>Product Dispatch</span>`
+                    : `<span class="badge badge-sb-success me-1"><i class="fas fa-seedling me-1"></i>Ingredient Restock</span>`;
                 const hubAvail = (req.hub_available !== undefined && req.hub_available !== null) ? Number(req.hub_available) : 0;
                 const requestedQty = Number(req.requested_quantity || req.qty || 0);
-                const hubAvailBadge = `<span class="badge ${hubAvail >= requestedQty ? 'bg-success bg-opacity-10 text-success border border-success border-opacity-25' : 'bg-danger bg-opacity-10 text-danger border border-danger border-opacity-25'} ms-1"><i class="fas fa-warehouse me-1"></i>Hub Avail: ${hubAvail}</span>`;
+                const hubAvailBadge = `<span class="badge ${hubAvail >= requestedQty ? 'badge-sb-success' : 'badge-sb-danger'} ms-1"><i class="fas fa-warehouse me-1"></i>Hub Avail: ${hubAvail}</span>`;
 
                 const itemName = req.item_name || req.item || 'Unknown Item';
                 const requestedBy = req.requested_by_name || req.user || 'Branch Manager';
@@ -3172,7 +3197,7 @@
                 const unit = req.unit || 'pcs';
 
                 return `
-                <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 p-3 border-bottom bg-white mb-2 rounded shadow-sm border-start border-warning border-4">
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 p-3 border bg-white mb-2 rounded shadow-xs" style="border-left: 3px solid #C5832B !important;">
                     <div class="flex-grow-1 min-w-0">
                         <div class="d-flex flex-wrap align-items-center gap-1 mb-1">
                             ${typeBadge}
@@ -3186,8 +3211,8 @@
                         <small class="text-muted">${req.created_at || ''}</small>
                     </div>
                     <div class="d-flex flex-wrap gap-2">
-                        <button class="btn btn-sm btn-success fw-semibold px-3" onclick="processRestockRequest(${req.id}, 'approve')">✓ Approve</button>
-                        <button class="btn btn-sm btn-outline-danger fw-semibold px-3" onclick="processRestockRequest(${req.id}, 'reject')">✕ Reject</button>
+                        <button class="btn btn-sm btn-sb-approve fw-semibold px-3" onclick="processRestockRequest(${req.id}, 'approve')">✓ Approve</button>
+                        <button class="btn btn-sm btn-sb-danger-soft fw-semibold px-3" onclick="processRestockRequest(${req.id}, 'reject')">✕ Reject</button>
                     </div>
                 </div>`;
             }).join('');
@@ -3217,15 +3242,15 @@
             pendingHtml = branchPending.map(req => {
                 const isProd = (req.type === 'Product' || req.item_type === 'Product Dispatch' || req.item_type === 'product');
                 const typeBadge = isProd
-                    ? `<span class="badge bg-primary bg-opacity-10 text-primary border border-primary border-opacity-25 me-1"><i class="fas fa-box me-1"></i>Product Dispatch</span>`
-                    : `<span class="badge bg-success bg-opacity-10 text-success border border-success border-opacity-25 me-1"><i class="fas fa-seedling me-1"></i>Ingredient Restock</span>`;
+                    ? `<span class="badge badge-sb-info me-1"><i class="fas fa-box me-1"></i>Product Dispatch</span>`
+                    : `<span class="badge badge-sb-success me-1"><i class="fas fa-seedling me-1"></i>Ingredient Restock</span>`;
                 const itemName = req.item_name || req.item || 'Unknown Item';
                 const requestedQty = Number(req.requested_quantity || req.qty || 0);
                 const unit = req.unit || 'pcs';
                 const destBranch = req.branch_name || req.destination || 'Branch';
 
                 return `
-                <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 p-3 border-bottom bg-white mb-2 rounded shadow-sm border-start border-warning border-4">
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 p-3 border bg-white mb-2 rounded shadow-xs" style="border-left: 3px solid var(--accent-primary) !important;">
                     <div class="flex-grow-1 min-w-0">
                         <div class="d-flex flex-wrap align-items-center gap-1 mb-1">
                             ${typeBadge}
@@ -3238,7 +3263,7 @@
                         <small class="text-muted">${req.created_at || ''}</small>
                     </div>
                     <div class="d-flex flex-wrap gap-2">
-                        <span class="badge" style="background-color: var(--sb-gold-subtle); color: var(--sb-espresso-dark); border: 1px solid rgba(212,154,61,0.3); font-size: 0.8rem; padding: 0.4rem 0.65rem;">⏳ Pending Owner Approval</span>
+                        <span class="badge badge-sb-warning" style="font-size: 0.78rem; padding: 0.38rem 0.65rem;">Pending Owner Approval</span>
                     </div>
                 </div>`;
             }).join('');
@@ -4023,7 +4048,7 @@
     // Inter-Branch Product Transfer Logic
     window.openTransferModal = function(productId = null, productName = '', maxStock = null) {
         if (!window.isOwnerOrHub) {
-            alert("Access Denied: Product transfers are strictly exclusive to the Main Hub (Ibaan).");
+            alert("Only the Business Owner and Ibaan Main Hub Manager are authorized to transfer products between branches.");
             return;
         }
 
@@ -4036,13 +4061,9 @@
         if (catFilter) catFilter.value = 'all';
         if (searchInput) searchInput.value = '';
 
-        let sourceBranchId = 1;
-        if (window.currentUserRole === 'Business Owner' || !window.currentUserBranchId) {
-            const sourceSelect = document.getElementById('transfer-source-branch-id');
-            sourceBranchId = sourceSelect ? sourceSelect.value : 1;
-        } else {
-            sourceBranchId = window.currentUserBranchId || 1;
-        }
+        const sourceBranchId = 1;
+        const sourceSelect = document.getElementById('transfer-source-branch-id');
+        if (sourceSelect) sourceSelect.value = '1';
 
         populateTransferProducts(sourceBranchId, productId);
         
@@ -4156,13 +4177,7 @@
     window.submitProductTransfer = async function(event) {
         event.preventDefault();
         const token = localStorage.getItem('access_token');
-        
-        let sourceBranchId = 1;
-        if (window.currentUserRole === 'Business Owner' || !window.currentUserBranchId) {
-            sourceBranchId = document.getElementById('transfer-source-branch-id').value;
-        } else {
-            sourceBranchId = window.currentUserBranchId;
-        }
+        const sourceBranchId = 1;
 
         const destBranchId = document.getElementById('transfer-dest-branch-id').value;
         const productId = document.getElementById('transfer-product-id').value;
@@ -4472,8 +4487,75 @@
     // BRANCH CATALOG PRODUCT ASSIGNMENT MODAL
     // ==========================================
     window.branchAssignmentData = null;
+    window.baSelectedProductIds = new Set();
+
+    function _getCookieValue(name) {
+        const prefix = name + '=';
+        const parts = (document.cookie || '').split(';');
+        for (let p of parts) {
+            p = p.trim();
+            if (p.startsWith(prefix)) return decodeURIComponent(p.slice(prefix.length));
+        }
+        return '';
+    }
+
+    function _getBranchAssignmentHeaders() {
+        const headers = { 'Content-Type': 'application/json' };
+        const token = localStorage.getItem('access_token');
+        if (token) headers['Authorization'] = `Bearer ${token}`;
+        const csrf = _getCookieValue('csrftoken');
+        if (csrf) headers['X-CSRFToken'] = csrf;
+        return headers;
+    }
+
+    function _syncSelectedSetForCurrentBranch() {
+        window.baSelectedProductIds = new Set();
+        const satSelect = document.getElementById('ba-satellite-select');
+        const targetBranchId = satSelect ? parseInt(satSelect.value) : NaN;
+        if (!targetBranchId || !window.branchAssignmentData) return;
+        (window.branchAssignmentData.assignments || []).forEach(a => {
+            if (a.branch_id === targetBranchId) {
+                window.baSelectedProductIds.add(a.product_id);
+            }
+        });
+    }
+
+    function _notifyCatalogToast(msg, type = 'success') {
+        if (typeof window.showSweetAlert === 'function') {
+            window.showSweetAlert(msg, type);
+        } else {
+            alert(msg);
+        }
+    }
+
+    function _updateBaPendingSummary() {
+        const satSelect = document.getElementById('ba-satellite-select');
+        const targetBranchId = satSelect ? parseInt(satSelect.value) : NaN;
+        if (!targetBranchId || !window.branchAssignmentData) return;
+        const savedSet = new Set(
+            (window.branchAssignmentData.assignments || [])
+                .filter(a => a.branch_id === targetBranchId)
+                .map(a => a.product_id)
+        );
+        let toAdd = 0, toRemove = 0;
+        window.baSelectedProductIds.forEach(pid => { if (!savedSet.has(pid)) toAdd++; });
+        savedSet.forEach(pid => { if (!window.baSelectedProductIds.has(pid)) toRemove++; });
+
+        const summaryEl = document.getElementById('ba-pending-summary');
+        if (summaryEl) {
+            if (toAdd === 0 && toRemove === 0) {
+                summaryEl.innerHTML = `<i class="fas fa-check-circle text-success me-1"></i>Synced with database (${savedSet.size} products assigned). Check/uncheck products and click <strong>Save Catalog Changes</strong>.`;
+            } else {
+                summaryEl.innerHTML = `<span class="text-warning-emphasis fw-bold"><i class="fas fa-pen-to-square me-1"></i>Pending changes: +${toAdd} to assign, -${toRemove} to remove. Click <strong>Save Catalog Changes</strong> to apply.</span>`;
+            }
+        }
+    }
 
     window.openBranchAssignmentModal = async function() {
+        if (!window.isOwner) {
+            _notifyCatalogToast("Access Denied: Branch Catalog Assignment is restricted to the Business Owner and System Administrator.", "error");
+            return;
+        }
         const modalEl = document.getElementById('branchAssignmentModal');
         const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
         modal.show();
@@ -4481,46 +4563,51 @@
     };
 
     window.loadBranchAssignmentData = async function() {
-        const token = localStorage.getItem('access_token');
         const tbody = document.getElementById('ba-table-tbody');
-        tbody.innerHTML = '<tr><td colspan="6" class="text-center py-4 text-muted"><i class="fas fa-spinner fa-spin me-2"></i>Loading branch product assignment catalog...</td></tr>';
-        
+        tbody.innerHTML = '<tr><td colspan="7" class="text-center py-4 text-muted"><i class="fas fa-spinner fa-spin me-2"></i>Loading branch product assignment catalog...</td></tr>';
+
         try {
-            const res = await fetch('/api/inventory/branch-assignment/', {
-                headers: { 'Authorization': `Bearer ${token}` }
-            });
+            const headers = _getBranchAssignmentHeaders();
+            delete headers['Content-Type'];
+            const res = await fetch('/api/inventory/branch-assignment/', { headers });
             if (!res.ok) {
-                const err = await res.json();
-                tbody.innerHTML = `<tr><td colspan="6" class="text-center py-4 text-danger">${err.error || 'Failed to load assignment data.'}</td></tr>`;
+                const err = await res.json().catch(() => ({}));
+                tbody.innerHTML = `<tr><td colspan="7" class="text-center py-4 text-danger">${err.error || 'Failed to load assignment data.'}</td></tr>`;
                 return;
             }
             window.branchAssignmentData = await res.json();
-            
-            // Populate Satellites dropdown
+
+            // Populate Satellites dropdown while preserving selection
             const satSelect = document.getElementById('ba-satellite-select');
             const currentSelectedSat = satSelect.value;
-            satSelect.innerHTML = (window.branchAssignmentData.satellites || []).map(b => 
+            satSelect.innerHTML = (window.branchAssignmentData.satellites || []).map(b =>
                 `<option value="${b.id}">${b.name}</option>`
             ).join('');
             if (currentSelectedSat && Array.from(satSelect.options).some(o => o.value == currentSelectedSat)) {
                 satSelect.value = currentSelectedSat;
             }
 
-            // Populate Category filter dropdown
+            // Populate Category filter dropdown while preserving selection
             const catSelect = document.getElementById('ba-cat-filter');
+            const prevCat = catSelect ? catSelect.value : 'all';
             catSelect.innerHTML = '<option value="all">All Categories</option>' +
-                (window.branchAssignmentData.categories || []).map(c => 
+                (window.branchAssignmentData.categories || []).map(c =>
                     `<option value="${c.id}">${c.name} (${c.product_count})</option>`
                 ).join('');
+            if (prevCat && Array.from(catSelect.options).some(o => o.value == prevCat)) {
+                catSelect.value = prevCat;
+            }
 
+            _syncSelectedSetForCurrentBranch();
             renderBranchAssignmentTable();
         } catch (e) {
             console.error("Failed to load branch assignment data", e);
-            tbody.innerHTML = '<tr><td colspan="6" class="text-center py-4 text-danger">Network Error loading branch assignments.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="7" class="text-center py-4 text-danger">Network Error loading branch assignments.</td></tr>';
         }
     };
 
     window.onBranchAssignmentBranchChange = function() {
+        _syncSelectedSetForCurrentBranch();
         renderBranchAssignmentTable();
     };
 
@@ -4528,9 +4615,34 @@
         renderBranchAssignmentTable();
     };
 
+    window.onBaCheckboxToggle = function(productId, checked) {
+        if (checked) {
+            window.baSelectedProductIds.add(productId);
+        } else {
+            window.baSelectedProductIds.delete(productId);
+        }
+        _updateBaPendingSummary();
+        // Sync select-all-visible checkbox
+        const allBoxes = Array.from(document.querySelectorAll('.ba-prod-checkbox'));
+        const selectAllEl = document.getElementById('ba-select-all-visible');
+        if (selectAllEl && allBoxes.length > 0) {
+            selectAllEl.checked = allBoxes.every(cb => cb.checked);
+        }
+    };
+
+    window.toggleAllVisibleBranchAssignments = function(checked) {
+        document.querySelectorAll('.ba-prod-checkbox').forEach(cb => {
+            cb.checked = checked;
+            const pid = parseInt(cb.dataset.productId);
+            if (checked) window.baSelectedProductIds.add(pid);
+            else window.baSelectedProductIds.delete(pid);
+        });
+        _updateBaPendingSummary();
+    };
+
     window.renderBranchAssignmentTable = function() {
         if (!window.branchAssignmentData) return;
-        
+
         const satSelect = document.getElementById('ba-satellite-select');
         const targetBranchId = parseInt(satSelect.value);
         if (!targetBranchId) return;
@@ -4541,7 +4653,7 @@
         const searchVal = (document.getElementById('ba-search-input').value || '').toLowerCase().trim();
         const catFilterVal = document.getElementById('ba-cat-filter').value;
 
-        // Map existing assignments for target branch: product_id -> assignment object
+        // Map existing saved assignments for target branch: product_id -> assignment object
         const branchAssignments = new Map();
         (window.branchAssignmentData.assignments || []).forEach(a => {
             if (a.branch_id === targetBranchId) {
@@ -4573,40 +4685,47 @@
 
         const tbody = document.getElementById('ba-table-tbody');
         if (filtered.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="6" class="text-center py-4 text-muted">No products found matching filters.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="7" class="text-center py-4 text-muted">No products found matching filters.</td></tr>';
+            const selectAllEl = document.getElementById('ba-select-all-visible');
+            if (selectAllEl) selectAllEl.checked = false;
+            _updateBaPendingSummary();
             return;
         }
 
         tbody.innerHTML = filtered.map(p => {
             const assignment = branchAssignments.get(p.id);
             const isAssigned = !!assignment;
+            const isChecked = window.baSelectedProductIds.has(p.id);
             const stockQty = assignment ? assignment.quantity_available : 0;
             const catLower = (p.category_name || '').toLowerCase();
             const isPreMade = ['cake', 'pastry', 'pastries'].some(k => catLower.includes(k));
             const typeBadge = isPreMade
-                ? `<span class="badge bg-primary-subtle text-primary border border-primary-subtle me-1"><i class="fas fa-birthday-cake me-1"></i>Pre-Made</span>`
-                : `<span class="badge bg-warning-subtle text-dark border border-warning-subtle me-1"><i class="fas fa-utensils me-1"></i>Made-to-Order</span>`;
+                ? `<span class="badge badge-sb-neutral me-1"><i class="fas fa-birthday-cake me-1"></i>Pre-Made</span>`
+                : `<span class="badge badge-sb-warning me-1"><i class="fas fa-utensils me-1"></i>Made-to-Order</span>`;
 
             const stockBadge = isAssigned
-                ? `<span class="badge bg-light text-dark border tabular-nums">${stockQty.toFixed(0)} units</span>`
+                ? `<span class="badge badge-sb-neutral tabular-nums">${stockQty.toFixed(0)} units</span>`
                 : `<span class="text-muted small">—</span>`;
 
             const statusBadge = isAssigned
-                ? `<span class="badge bg-success-subtle text-success border border-success-subtle px-2 py-1"><i class="fas fa-check-circle me-1"></i>Active on POS</span>`
-                : `<span class="badge bg-secondary-subtle text-muted border px-2 py-1"><i class="fas fa-eye-slash me-1"></i>Hidden from POS</span>`;
+                ? `<span class="badge badge-sb-success px-2 py-1"><i class="fas fa-check-circle me-1"></i>Active on POS</span>`
+                : `<span class="badge badge-sb-neutral px-2 py-1"><i class="fas fa-eye-slash me-1"></i>Hidden from POS</span>`;
 
             const actionBtn = isAssigned
-                ? `<button type="button" class="btn btn-sm btn-outline-danger fw-bold px-3 d-inline-flex align-items-center gap-1" onclick="toggleProductAssignment(${p.id}, false)">
+                ? `<button type="button" class="btn btn-sm btn-sb-neutral fw-semibold px-3 d-inline-flex align-items-center gap-1" onclick="toggleProductAssignment(${p.id}, false, false, this)">
                      <i class="fas fa-times"></i> Unassign
                    </button>`
-                : `<button type="button" class="btn btn-sm btn-sb-gold fw-bold px-3 d-inline-flex align-items-center gap-1 shadow-sm" onclick="toggleProductAssignment(${p.id}, true)">
+                : `<button type="button" class="btn btn-sm btn-sb-primary fw-semibold px-3 d-inline-flex align-items-center gap-1 shadow-xs" onclick="toggleProductAssignment(${p.id}, true, false, this)">
                      <i class="fas fa-plus"></i> Assign to Branch
                    </button>`;
 
             return `
                 <tr>
+                    <td class="ps-3">
+                        <input type="checkbox" class="form-check-input ba-prod-checkbox" data-product-id="${p.id}" ${isChecked ? 'checked' : ''} onchange="onBaCheckboxToggle(${p.id}, this.checked)">
+                    </td>
                     <td class="fw-bold text-title">${p.name}</td>
-                    <td>${typeBadge}<span class="badge" style="background-color: var(--sb-gold-subtle); color: var(--sb-espresso); border: 1px solid rgba(212,154,61,0.3);">${p.category_name}</span></td>
+                    <td>${typeBadge}<span class="badge badge-sb-neutral">${p.category_name}</span></td>
                     <td class="tabular-nums">₱${p.price.toFixed(2)}</td>
                     <td>${stockBadge}</td>
                     <td class="text-center">${statusBadge}</td>
@@ -4614,21 +4733,75 @@
                 </tr>
             `;
         }).join('');
+
+        const selectAllEl = document.getElementById('ba-select-all-visible');
+        if (selectAllEl) {
+            selectAllEl.checked = filtered.length > 0 && filtered.every(p => window.baSelectedProductIds.has(p.id));
+        }
+        _updateBaPendingSummary();
     };
 
-    window.toggleProductAssignment = async function(productId, targetState, force = false) {
-        const token = localStorage.getItem('access_token');
+    window.submitBranchCatalogAssignment = async function() {
         const targetBranchId = parseInt(document.getElementById('ba-satellite-select').value);
         if (!targetBranchId) return;
         const starterQty = parseFloat(document.getElementById('ba-starter-qty')?.value) || 25;
+        const btn = document.getElementById('btn-ba-save-catalog');
+        const origHtml = btn ? btn.innerHTML : '';
+        if (btn) {
+            btn.disabled = true;
+            btn.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i>Saving Catalog...';
+        }
 
         try {
             const res = await fetch('/api/inventory/branch-assignment/', {
                 method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Authorization': `Bearer ${token}`
-                },
+                headers: _getBranchAssignmentHeaders(),
+                body: JSON.stringify({
+                    action: 'save_catalog',
+                    branch_id: targetBranchId,
+                    product_ids: Array.from(window.baSelectedProductIds),
+                    starter_ingredient_qty: starterQty,
+                    force: true
+                })
+            });
+
+            const data = await res.json().catch(() => ({}));
+            if (res.ok) {
+                _notifyCatalogToast(
+                    data.message || `Saved catalog: ${data.assigned_count || 0} assigned, ${data.removed_count || 0} removed, ${data.ingredients_initialized || 0} BOM ingredient(s) initialized.`,
+                    'success'
+                );
+                await loadBranchAssignmentData();
+                await loadSCMData();
+                try { localStorage.setItem('sb_branch_catalog_updated', Date.now().toString()); } catch (_) {}
+            } else {
+                _notifyCatalogToast(`Assignment Error: ${data.error || 'Server rejected request'}`, 'error');
+            }
+        } catch (e) {
+            console.error("Failed to save branch catalog assignments", e);
+            _notifyCatalogToast("Network Error saving branch catalog assignments.", 'error');
+        } finally {
+            if (btn) {
+                btn.disabled = false;
+                btn.innerHTML = origHtml;
+            }
+        }
+    };
+
+    window.toggleProductAssignment = async function(productId, targetState, force = false, btnEl = null) {
+        const targetBranchId = parseInt(document.getElementById('ba-satellite-select').value);
+        if (!targetBranchId) return;
+        const starterQty = parseFloat(document.getElementById('ba-starter-qty')?.value) || 25;
+        const origHtml = btnEl ? btnEl.innerHTML : '';
+        if (btnEl) {
+            btnEl.disabled = true;
+            btnEl.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Saving...';
+        }
+
+        try {
+            const res = await fetch('/api/inventory/branch-assignment/', {
+                method: 'POST',
+                headers: _getBranchAssignmentHeaders(),
                 body: JSON.stringify({
                     action: 'toggle_product',
                     branch_id: targetBranchId,
@@ -4639,70 +4812,60 @@
                 })
             });
 
-            const data = await res.json();
+            const data = await res.json().catch(() => ({}));
             if (res.ok) {
-                // Update local assignment cache
-                if (window.branchAssignmentData) {
-                    if (targetState) {
-                        const existing = window.branchAssignmentData.assignments.find(a => a.branch_id === targetBranchId && a.product_id === productId);
-                        if (!existing) {
-                            window.branchAssignmentData.assignments.push({
-                                branch_id: targetBranchId,
-                                product_id: productId,
-                                quantity_available: 0.0,
-                                reorder_threshold: 5.0
-                            });
-                        }
-                    } else {
-                        window.branchAssignmentData.assignments = window.branchAssignmentData.assignments.filter(
-                            a => !(a.branch_id === targetBranchId && a.product_id === productId)
-                        );
-                    }
-                    renderBranchAssignmentTable();
-                }
-                loadSCMData();
+                _notifyCatalogToast(data.message || 'Branch product assignment updated.', 'success');
+                await loadBranchAssignmentData();
+                await loadSCMData();
+                try { localStorage.setItem('sb_branch_catalog_updated', Date.now().toString()); } catch (_) {}
             } else {
                 if (data.requires_force) {
                     const confirmForce = confirm(`${data.error}\n\nDo you want to FORCE unassign this product and remove remaining stock?`);
                     if (confirmForce) {
-                        await toggleProductAssignment(productId, targetState, true);
+                        await toggleProductAssignment(productId, targetState, true, btnEl);
                     }
                 } else {
-                    alert(`Assignment Error: ${data.error || 'Server rejected request'}`);
+                    _notifyCatalogToast(`Assignment Error: ${data.error || 'Server rejected request'}`, 'error');
                 }
             }
         } catch (e) {
             console.error("Failed to toggle product assignment", e);
-            alert("Network Error updating product assignment.");
+            _notifyCatalogToast("Network Error updating product assignment.", 'error');
+        } finally {
+            if (btnEl && document.body.contains(btnEl)) {
+                btnEl.disabled = false;
+                btnEl.innerHTML = origHtml;
+            }
         }
     };
 
     window.bulkAssignCategory = async function(targetState) {
-        const token = localStorage.getItem('access_token');
         const targetBranchId = parseInt(document.getElementById('ba-satellite-select').value);
         const catFilterVal = document.getElementById('ba-cat-filter').value;
         const starterQty = parseFloat(document.getElementById('ba-starter-qty')?.value) || 25;
 
         if (catFilterVal === 'all') {
-            alert("Please select a specific category from the 'Filter by Category' dropdown before running bulk category assignment.");
+            _notifyCatalogToast("Please select a specific category from the 'Filter by Category' dropdown before running bulk category assignment.", 'warning');
             return;
         }
 
         const catSelect = document.getElementById('ba-cat-filter');
         const catName = catSelect.options[catSelect.selectedIndex].text;
         const actionLabel = targetState ? "ASSIGN all products in" : "UNASSIGN all products in";
-        
+
         if (!confirm(`Are you sure you want to ${actionLabel} category "${catName}" for this branch?`)) {
             return;
+        }
+
+        const tbody = document.getElementById('ba-table-tbody');
+        if (tbody) {
+            tbody.innerHTML = '<tr><td colspan="7" class="text-center py-4 text-muted"><i class="fas fa-spinner fa-spin me-2"></i>Updating category assignment and BOM ingredients...</td></tr>';
         }
 
         try {
             const res = await fetch('/api/inventory/branch-assignment/', {
                 method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Authorization': `Bearer ${token}`
-                },
+                headers: _getBranchAssignmentHeaders(),
                 body: JSON.stringify({
                     action: 'assign_category',
                     branch_id: targetBranchId,
@@ -4713,21 +4876,23 @@
                 })
             });
 
-            const data = await res.json();
+            const data = await res.json().catch(() => ({}));
             if (res.ok) {
-                alert(data.message);
+                _notifyCatalogToast(data.message, 'success');
                 await loadBranchAssignmentData();
-                loadSCMData();
+                await loadSCMData();
+                try { localStorage.setItem('sb_branch_catalog_updated', Date.now().toString()); } catch (_) {}
             } else {
-                alert(`Category Assignment Error: ${data.error || 'Server error'}`);
+                _notifyCatalogToast(`Category Assignment Error: ${data.error || 'Server error'}`, 'error');
+                await loadBranchAssignmentData();
             }
         } catch (e) {
-            alert("Network Error updating category assignment.");
+            _notifyCatalogToast("Network Error updating category assignment.", 'error');
+            await loadBranchAssignmentData();
         }
     };
 
     window.toggleCategoryAssignment = async function(categoryId, targetState) {
-        const token = localStorage.getItem('access_token');
         const targetBranchId = parseInt(document.getElementById('ba-satellite-select').value);
         if (!targetBranchId) return;
         const starterQty = parseFloat(document.getElementById('ba-starter-qty')?.value) || 25;
@@ -4735,10 +4900,7 @@
         try {
             const res = await fetch('/api/inventory/branch-assignment/', {
                 method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Authorization': `Bearer ${token}`
-                },
+                headers: _getBranchAssignmentHeaders(),
                 body: JSON.stringify({
                     action: 'assign_category',
                     branch_id: targetBranchId,
@@ -4749,15 +4911,17 @@
                 })
             });
 
-            const data = await res.json();
+            const data = await res.json().catch(() => ({}));
             if (res.ok) {
+                _notifyCatalogToast(data.message, 'success');
                 await loadBranchAssignmentData();
-                loadSCMData();
+                await loadSCMData();
+                try { localStorage.setItem('sb_branch_catalog_updated', Date.now().toString()); } catch (_) {}
             } else {
-                alert(`Category Assignment Error: ${data.error || 'Server error'}`);
+                _notifyCatalogToast(`Category Assignment Error: ${data.error || 'Server error'}`, 'error');
             }
         } catch (e) {
-            alert("Network Error updating category assignment.");
+            _notifyCatalogToast("Network Error updating category assignment.", 'error');
         }
     };
 
@@ -4777,7 +4941,7 @@
     };
 
     window.applyHubSpokeDefault = async function() {
-        if (!confirm("Are you sure you want to reset all satellite branches to the Hub-and-Spoke default architecture?\n\nThis will configure all 6 satellite branches to carry ONLY Cake & Pastry products and verify zero raw materials outside Ibaan Main Hub.")) {
+        if (!confirm("Are you sure you want to reset all satellite branches to the Hub-and-Spoke default architecture?\n\nThis will configure all satellite branches to carry ONLY Cake & Pastry products and verify zero raw materials outside Ibaan Main Hub.")) {
             return;
         }
 
@@ -4786,27 +4950,24 @@
         btn.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i>Applying Default...';
         btn.disabled = true;
 
-        const token = localStorage.getItem('access_token');
         try {
             const res = await fetch('/api/inventory/branch-assignment/', {
                 method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Authorization': `Bearer ${token}`
-                },
+                headers: _getBranchAssignmentHeaders(),
                 body: JSON.stringify({ action: 'apply_hub_spoke_default' })
             });
 
-            const data = await res.json();
+            const data = await res.json().catch(() => ({}));
             if (res.ok) {
-                alert(data.message);
+                _notifyCatalogToast(data.message, 'success');
                 await loadBranchAssignmentData();
-                loadSCMData();
+                await loadSCMData();
+                try { localStorage.setItem('sb_branch_catalog_updated', Date.now().toString()); } catch (_) {}
             } else {
-                alert(`Reset Error: ${data.error || 'Server error'}`);
+                _notifyCatalogToast(`Reset Error: ${data.error || 'Server error'}`, 'error');
             }
         } catch (e) {
-            alert("Network Error applying Hub-and-Spoke defaults.");
+            _notifyCatalogToast("Network Error applying Hub-and-Spoke defaults.", 'error');
         } finally {
             btn.innerHTML = origHtml;
             btn.disabled = false;

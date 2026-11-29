@@ -502,7 +502,7 @@ class InventoryTests(TestCase):
         self.assertEqual(adj_in.quantity_change, Decimal('7.00'))
 
     def test_product_transfer_unauthorized_satellite_branch(self):
-        """Test satellite branch users cannot initiate product transfers."""
+        """Test satellite branch users cannot initiate product transfers and Owner cannot transfer FROM a satellite branch."""
         self.client.force_authenticate(user=self.manager)
         payload = {
             'source_branch_id': self.hub.branch_ID,
@@ -512,7 +512,23 @@ class InventoryTests(TestCase):
         }
         response = self.client.post('/api/inventory/transfer/', payload, format='json')
         self.assertEqual(response.status_code, 403)
-        self.assertIn("Access Denied", response.data['error'])
+        self.assertEqual(
+            response.data['error'],
+            "Only the Business Owner and Ibaan Main Hub Manager are authorized to transfer products between branches."
+        )
+
+        # Even Business Owner cannot specify a satellite branch as the transfer source
+        sat_other = Branch.objects.create(name="San Jose", address="SJ St", main_hub=False)
+        ProductStock.objects.create(branch=self.branch, product=self.product, quantity_available=Decimal('20.00'))
+        self.client.force_authenticate(user=self.owner)
+        res_sat_src = self.client.post('/api/inventory/transfer/', {
+            'source_branch_id': self.branch.branch_ID,
+            'destination_branch_id': sat_other.branch_ID,
+            'product_id': self.product.product_ID,
+            'quantity': 5
+        }, format='json')
+        self.assertEqual(res_sat_src.status_code, 403)
+        self.assertIn("Ibaan Main Hub", res_sat_src.data['error'])
 
     def test_product_transfer_insufficient_stock(self):
         """Test transfer fails with 400 when source hub has insufficient stock."""
@@ -1155,6 +1171,134 @@ class InventoryTests(TestCase):
         self.assertEqual(res_clear.status_code, 200)
         milk_stock = IngredientStock.objects.get(pk=stock_id)
         self.assertIsNone(milk_stock.expiry_date)
+
+    def test_branch_catalog_assignment_finished_mto_bom_and_unassign(self):
+        """
+        BranchProductAssignmentView:
+        - Strictly restricted to Business Owner / System Admin (403 for satellite mgr, hub mgr, staff).
+        - Assigning Finished Cake + MTO Beverage creates ProductStock + ConstraintParameter + BOM IngredientStock without duplicates.
+        - Unassigning via toggle_product or save_catalog removes branch assignment & orphaned ingredients without breaking historical TransactionItem FKs.
+        """
+        from pos.models import Transaction, TransactionItem
+
+        bev_cat = ProductCategory.objects.create(category_name="Espresso Based")
+        iced_latte = Product.objects.create(category=bev_cat, product_name="Iced Latte (16oz)", price=Decimal('135.00'), is_active=True)
+        beans = Ingredient.objects.create(ingredient_name="Espresso Beans", measurement_unit="kg", cost_per_unit=Decimal('850.00'))
+        milk = Ingredient.objects.create(ingredient_name="Oat Milk", measurement_unit="L", cost_per_unit=Decimal('120.00'))
+        BillOfMaterial.objects.create(product=iced_latte, ingredient=beans, quantity_required=Decimal('20.00'), measurement_unit="g")
+        BillOfMaterial.objects.create(product=iced_latte, ingredient=milk, quantity_required=Decimal('200.00'), measurement_unit="ml")
+
+        # 1. RBAC blocks Staff, Satellite Manager, and Hub Manager
+        for unauth_user in [self.staff, self.manager, self.hub_manager]:
+            self.client.force_authenticate(user=unauth_user)
+            self.assertEqual(self.client.get('/api/inventory/branch-assignment/').status_code, 403)
+            self.assertEqual(self.client.post('/api/inventory/branch-assignment/', {
+                'action': 'toggle_product',
+                'branch_id': self.branch.branch_ID,
+                'product_id': iced_latte.product_ID,
+                'assigned': True
+            }, format='json').status_code, 403)
+
+        # 2. Business Owner GETs catalog assignment metadata
+        self.client.force_authenticate(user=self.owner)
+        get_res = self.client.get('/api/inventory/branch-assignment/')
+        self.assertEqual(get_res.status_code, 200)
+        self.assertTrue(any(b['id'] == self.branch.branch_ID for b in get_res.data['satellites']))
+
+        # 3. Assign MTO Iced Latte twice (idempotent, zero IntegrityError)
+        res_assign = self.client.post('/api/inventory/branch-assignment/', {
+            'action': 'toggle_product',
+            'branch_id': self.branch.branch_ID,
+            'product_id': iced_latte.product_ID,
+            'assigned': True,
+            'starter_ingredient_qty': 25
+        }, format='json')
+        self.assertEqual(res_assign.status_code, 200)
+        self.assertEqual(res_assign.data['assigned_count'], 1)
+        self.assertEqual(res_assign.data['ingredients_initialized'], 2)
+
+        res_assign_dup = self.client.post('/api/inventory/branch-assignment/', {
+            'action': 'toggle_product',
+            'branch_id': self.branch.branch_ID,
+            'product_id': iced_latte.product_ID,
+            'assigned': True,
+            'starter_ingredient_qty': 25
+        }, format='json')
+        self.assertEqual(res_assign_dup.status_code, 200)
+        self.assertEqual(res_assign_dup.data['assigned_count'], 0)
+
+        self.assertEqual(ProductStock.objects.filter(branch=self.branch, product=iced_latte).count(), 1)
+        self.assertEqual(ConstraintParameter.objects.filter(branch=self.branch, product=iced_latte).count(), 1)
+        self.assertEqual(IngredientStock.objects.filter(branch=self.branch, ingredient=beans).count(), 1)
+        self.assertEqual(IngredientStock.objects.filter(branch=self.branch, ingredient=milk).count(), 1)
+        self.assertEqual(ConstraintParameter.objects.filter(branch=self.branch, ingredient=beans).count(), 1)
+
+        # Record a historical sale for iced_latte at branch before unassigning
+        txn = Transaction.objects.create(
+            branch=self.branch, user=self.staff, subtotal_amount=Decimal('135.00'),
+            discount_amount=Decimal('0.00'), total_amount=Decimal('135.00'), transaction_status='Completed'
+        )
+        t_item = TransactionItem.objects.create(
+            transaction=txn, product=iced_latte, quantity=1, unit_price=Decimal('135.00'), subtotal=Decimal('135.00')
+        )
+
+        # 4. Batch sync via save_catalog: assign finished Cake (self.product), unassign iced_latte
+        res_save = self.client.post('/api/inventory/branch-assignment/', {
+            'action': 'save_catalog',
+            'branch_id': self.branch.branch_ID,
+            'product_ids': [self.product.product_ID],
+            'starter_ingredient_qty': 20
+        }, format='json')
+        self.assertEqual(res_save.status_code, 200)
+        self.assertEqual(res_save.data['assigned_count'], 1)
+        self.assertEqual(res_save.data['removed_count'], 1)
+
+        self.assertTrue(ProductStock.objects.filter(branch=self.branch, product=self.product).exists())
+        self.assertTrue(ConstraintParameter.objects.filter(branch=self.branch, product=self.product).exists())
+        self.assertFalse(ProductStock.objects.filter(branch=self.branch, product=iced_latte).exists())
+        self.assertFalse(IngredientStock.objects.filter(branch=self.branch, ingredient=beans).exists())
+        # Historical TransactionItem remains intact
+        self.assertTrue(TransactionItem.objects.filter(pk=t_item.pk).exists())
+        self.assertTrue(AuditLog.objects.filter(action="Sync Branch Catalog").exists())
+
+    def test_strict_product_transfer_rbac_roles(self):
+        """
+        ProductTransferView allows Business Owner & Ibaan Main Hub Manager (main_hub=True),
+        and strictly returns 403 Forbidden for San Jose Manager, satellite Managers, and Front Staff (even Hub Staff).
+        """
+        ProductStock.objects.create(branch=self.hub, product=self.product, quantity_available=Decimal('30.00'))
+        sj_branch = Branch.objects.create(name="San Jose", address="San Jose Batangas", main_hub=False)
+        sj_mgr = User.objects.create(name="SJ Mgr", email="sj_mgr_xfer@sweetbox.ph", role="Branch Manager", branch=sj_branch, is_active=True)
+        hub_staff = User.objects.create(name="Hub Staff", email="hub_staff_xfer@sweetbox.ph", role="Staff", branch=self.hub, is_active=True)
+
+        expected_msg = "Only the Business Owner and Ibaan Main Hub Manager are authorized to transfer products between branches."
+
+        for blocked_user in [sj_mgr, self.manager, hub_staff, self.staff]:
+            self.client.force_authenticate(user=blocked_user)
+            get_res = self.client.get('/api/inventory/transfer/')
+            self.assertEqual(get_res.status_code, 403)
+            self.assertEqual(get_res.data['error'], expected_msg)
+
+            post_res = self.client.post('/api/inventory/transfer/', {
+                'source_branch_id': self.hub.branch_ID,
+                'destination_branch_id': sj_branch.branch_ID,
+                'product_id': self.product.product_ID,
+                'quantity': 5
+            }, format='json')
+            self.assertEqual(post_res.status_code, 403)
+            self.assertEqual(post_res.data['error'], expected_msg)
+
+        # Ibaan Main Hub Manager (main_hub=True) is authorized
+        self.client.force_authenticate(user=self.hub_manager)
+        self.assertEqual(self.client.get('/api/inventory/transfer/').status_code, 200)
+        ok_res = self.client.post('/api/inventory/transfer/', {
+            'destination_branch_id': sj_branch.branch_ID,
+            'product_id': self.product.product_ID,
+            'quantity': 4
+        }, format='json')
+        self.assertEqual(ok_res.status_code, 200)
+        self.assertEqual(ok_res.data['dest_available'], 4.0)
+
 
 
 

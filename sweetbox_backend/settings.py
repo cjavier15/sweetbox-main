@@ -32,9 +32,13 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 SECRET_KEY = os.getenv('SECRET_KEY', 'django-insecure-u+z=l912(mw!f#r(=0%+psa2^1$a(xtuy%#vp(io$kr6fp(as^')
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = os.getenv('DEBUG', 'True') == 'True'
+DEBUG = os.environ.get("DEBUG", "False").lower() in ("1", "true", "yes")
 
-ALLOWED_HOSTS = ['127.0.0.1', 'localhost', '192.168.1.15', '*']
+ALLOWED_HOSTS = [
+    h.strip()
+    for h in os.environ.get("ALLOWED_HOSTS", "127.0.0.1,localhost").split(",")
+    if h.strip()
+    ]
 CSRF_TRUSTED_ORIGINS = ['https://*.up.railway.app']
 
 
@@ -102,12 +106,18 @@ WSGI_APPLICATION = 'sweetbox_backend.wsgi.application'
 # https://docs.djangoproject.com/en/4.2/ref/settings/#databases     
 
 DATABASES = {
-    'default': dj_database_url.config(
-        env='MYSQL_URL',
-        default='mysql://root:Javier_15@localhost:3306/sweetbox_db',
-        conn_max_age=60,
-        conn_health_checks=True
-    )
+    "default": {
+        "ENGINE": os.environ.get("DB_ENGINE", "django.db.backends.mysql"),
+        "NAME": os.environ.get("DB_NAME", "sweetbox_db"),
+        "USER": os.environ.get("DB_USER", "sweetbox_user"),
+        "PASSWORD": os.environ.get("DB_PASSWORD", ""),
+        "HOST": os.environ.get("DB_HOST", "127.0.0.1"),
+        "PORT": os.environ.get("DB_PORT", "3306"),
+        "OPTIONS": {
+            "charset": "utf8mb4",
+            "init_command": "SET sql_mode='STRICT_TRANS_TABLES'",
+        },
+    }
 }
 
 CACHES = {
@@ -183,8 +193,24 @@ AUTH_USER_MODEL = 'accounts.User'
 
 # Email Configuration (Gmail SMTP)
 EMAIL_BACKEND = 'anymail.backends.brevo.EmailBackend'
-DEFAULT_FROM_EMAIL = os.getenv('DEFAULT_FROM_EMAIL', '"Sweet Box OTP" <sweetbox.system@gmail.com>')
+DEFAULT_FROM_EMAIL = os.environ.get(
+    "DEFAULT_FROM_EMAIL", "Sweet Box Security <sweetbox.system@gmail.com>"
+).strip().strip('"').strip("'")
 
+if DEBUG:
+    SECURE_SSL_REDIRECT = False
+    SESSION_COOKIE_SECURE = False
+    CSRF_COOKIE_SECURE = False
+    CSRF_TRUSTED_ORIGINS = [
+        "http://127.0.0.1:8000",
+        "http://localhost:8000",
+        "https://*.trycloudflare.com",
+    ]
+else:
+    SECURE_SSL_REDIRECT = True
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    
 ANYMAIL = {
     "BREVO_API_KEY": os.getenv("BREVO_API_KEY"),
 }

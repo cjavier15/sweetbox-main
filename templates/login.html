@@ -13,30 +13,36 @@
     <!-- Font Awesome -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
     <link href="{% static 'css/bootstrap.min.css' %}" rel="stylesheet">
-    <link href="{% static 'css/style.css' %}" rel="stylesheet">
+    <script>
+        (function() {
+            try {
+                var theme = localStorage.getItem('sb_theme') === 'dark' ? 'dark' : 'light';
+                document.documentElement.setAttribute('data-theme', theme);
+                document.documentElement.setAttribute('data-bs-theme', theme);
+            } catch (e) {}
+        })();
+    </script>
+    <link href="{% static 'css/style.css' %}?v=20261129c" rel="stylesheet">
     <style>
         body {
-            background-color: var(--sb-bg-app);
-            background-image: 
-                radial-gradient(circle at 10% 20%, rgba(212, 154, 61, 0.08) 0%, transparent 40%),
-                radial-gradient(circle at 90% 80%, rgba(44, 24, 16, 0.05) 0%, transparent 40%);
+            background-color: var(--bg-canvas, #F5F6F8);
             min-height: 100vh;
             font-family: 'Inter', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
         }
         .login-card {
             width: 100%;
             max-width: 420px;
-            background: #FFFFFF;
+            background: var(--bg-surface, #FFFFFF);
             border-radius: var(--sb-radius-xl);
-            border: 1px solid var(--sb-border-subtle);
-            box-shadow: 0 20px 45px rgba(44, 24, 16, 0.12);
+            border: 1px solid var(--border-subtle, #E2E5EA);
+            box-shadow: var(--sb-shadow-lg);
             overflow: hidden;
-            animation: sbFadeIn 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+            animation: sbFadeIn 0.35s cubic-bezier(0.16, 1, 0.3, 1);
         }
         .login-header {
-            background: linear-gradient(135deg, var(--sb-espresso-dark) 0%, var(--sb-espresso) 100%);
-            border-bottom: 2px solid var(--sb-gold);
-            padding: 2.2rem 2rem 1.8rem;
+            background: #241914;
+            border-bottom: 2px solid #C5832B;
+            padding: 2rem 2rem 1.65rem;
         }
         .letter-spacing-2 {
             letter-spacing: 0.35em;
@@ -58,15 +64,20 @@
 </head>
 <body class="d-flex align-items-center justify-content-center p-3" style="min-height: 100dvh;">
 
+    <button type="button" class="btn sb-login-theme-btn" id="login-theme-toggle-btn" onclick="toggleLoginTheme()" aria-label="Toggle Dark Mode">
+        <i class="fas fa-moon" id="login-theme-icon" style="color: var(--brand-amber);"></i>
+        <span id="login-theme-label">Dark Mode</span>
+    </button>
+
     <div class="login-card mx-auto">
         <div class="login-header text-center">
             <div class="d-flex justify-content-center mb-1">
-                <img src="{% static 'images/sweetbox_logo.png' %}" alt="Sweet Box Logo" class="rounded-circle shadow mb-2" style="width: 64px; height: 64px; object-fit: cover; border: 3px solid #d99b26;">
+                <img src="{% static 'images/sweetbox_logo.png' %}" alt="Sweet Box Logo" class="rounded-circle shadow-sm mb-2" style="width: 60px; height: 60px; object-fit: cover; border: 2px solid rgba(255,255,255,0.22);">
             </div>
-            <h3 class="fw-bold mb-1" style="background: linear-gradient(135deg, var(--sb-gold-light) 0%, var(--sb-gold) 100%); -webkit-background-clip: text; -webkit-text-fill-color: transparent;">Sweet Box</h3>
-            <small style="color: var(--sb-text-subtle); letter-spacing: 0.03em;">Enterprise Management Platform</small>
+            <h3 class="fw-bold mb-1 text-white">Sweet Box</h3>
+            <small style="color: #CFC4BC; letter-spacing: 0.03em;">Enterprise Management Platform</small>
         </div>
-        <div class="card-body p-3 p-sm-4" style="background-color: #FFFFFF;">
+        <div class="card-body p-3 p-sm-4" style="background-color: var(--bg-surface);">
             <div id="error-message" class="alert alert-danger d-none py-2 px-3 small fw-bold d-flex align-items-center gap-2 mb-3"></div>
             
             <!-- Step 1: Email & Password -->
@@ -75,21 +86,21 @@
                 <div class="mb-3">
                     <label class="form-label fw-bold text-title small">Email Address</label>
                     <div class="input-group">
-                        <span class="input-group-text bg-white border-end-0" style="border-color: var(--sb-border-subtle);"><i class="fas fa-envelope text-muted"></i></span>
+                        <span class="input-group-text bg-white border-end-0" style="border-color: var(--sb-input-border);"><i class="fas fa-envelope text-muted"></i></span>
                         <input type="email" id="email" class="form-control border-start-0" placeholder="name@sweetbox.ph" required autocomplete="email" inputmode="email">
                     </div>
                 </div>
                 <div class="mb-4">
                     <label class="form-label fw-bold text-title small">Password</label>
                     <div class="input-group">
-                        <span class="input-group-text bg-white border-end-0" style="border-color: var(--sb-border-subtle);"><i class="fas fa-lock text-muted"></i></span>
+                        <span class="input-group-text bg-white border-end-0" style="border-color: var(--sb-input-border);"><i class="fas fa-lock text-muted"></i></span>
                         <input type="password" id="password" class="form-control border-start-0 border-end-0" placeholder="••••••••" required autocomplete="current-password" oninput="handlePasswordInput(this)">
-                        <button class="btn btn-outline-secondary bg-white border-start-0 d-flex align-items-center justify-content-center" type="button" id="togglePasswordBtn" onclick="togglePasswordVisibility()" title="Show password" aria-label="Toggle password visibility" style="border-color: var(--sb-border-subtle); color: var(--sb-text-muted); padding: 0 0.85rem;" tabindex="-1">
+                        <button class="btn btn-outline-secondary bg-white border-start-0 d-flex align-items-center justify-content-center" type="button" id="togglePasswordBtn" onclick="togglePasswordVisibility()" title="Show password" aria-label="Toggle password visibility" style="border-color: var(--sb-input-border); color: var(--text-muted); padding: 0 0.85rem;" tabindex="-1">
                             <i class="fas fa-eye" id="togglePasswordIcon"></i>
                         </button>
                     </div>
                 </div>
-                <button type="submit" class="btn btn-sb-gold w-100 fw-bold py-2 shadow-sm d-flex align-items-center justify-content-center gap-2 fs-6 text-dark" id="btn-login">
+                <button type="submit" class="btn btn-sb-primary w-100 fw-semibold py-2 shadow-sm d-flex align-items-center justify-content-center gap-2 fs-6" id="btn-login">
                     <i class="fas fa-shield-halved"></i> Secure Login
                 </button>
             </form>
@@ -98,7 +109,7 @@
             <form id="otpForm" class="d-none" onsubmit="verifyOTP(event)">
                 {% csrf_token %}
                 <div class="mb-3 text-center">
-                    <div class="d-inline-flex p-3 rounded-circle mb-3" style="background-color: var(--sb-gold-subtle); color: var(--sb-espresso);">
+                    <div class="d-inline-flex p-3 rounded-circle mb-3" style="background-color: var(--bg-subtle); color: var(--text-secondary); border: 1px solid var(--border-subtle);">
                         <i class="fas fa-key fs-4"></i>
                     </div>
                     <h5 class="fw-bold text-title mb-1">Two-Factor Authentication</h5>
@@ -110,12 +121,12 @@
                     
                     <!-- Resend OTP Button & Cooldown -->
                     <div class="d-flex justify-content-center align-items-center mt-3">
-                        <button type="button" class="btn btn-sm btn-link text-decoration-none fw-semibold p-0 d-inline-flex align-items-center gap-1" id="btn-resend-otp" onclick="resendOTP()" style="color: var(--sb-gold); font-size: 0.85rem;">
+                        <button type="button" class="btn btn-sm btn-link text-decoration-none fw-semibold p-0 d-inline-flex align-items-center gap-1" id="btn-resend-otp" onclick="resendOTP()" style="color: var(--accent-primary); font-size: 0.85rem;">
                             <i class="fas fa-arrows-rotate"></i> Resend Code
                         </button>
                     </div>
                 </div>
-                <button type="submit" class="btn btn-sb-gold w-100 fw-bold py-2 shadow-sm d-flex align-items-center justify-content-center gap-2 fs-6 text-dark" id="btn-verify">
+                <button type="submit" class="btn btn-sb-primary w-100 fw-semibold py-2 shadow-sm d-flex align-items-center justify-content-center gap-2 fs-6" id="btn-verify">
                     <i class="fas fa-check-circle"></i> Verify & Access
                 </button>
 
@@ -134,6 +145,31 @@
 
 <script>
     let tempEmail = "";
+
+    function syncLoginThemeBtn(theme) {
+        const icon = document.getElementById('login-theme-icon');
+        const label = document.getElementById('login-theme-label');
+        if (theme === 'dark') {
+            if (icon) icon.className = 'fas fa-sun';
+            if (label) label.textContent = 'Light Mode';
+        } else {
+            if (icon) icon.className = 'fas fa-moon';
+            if (label) label.textContent = 'Dark Mode';
+        }
+    }
+
+    function toggleLoginTheme() {
+        const current = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+        const next = current === 'dark' ? 'light' : 'dark';
+        document.documentElement.setAttribute('data-theme', next);
+        document.documentElement.setAttribute('data-bs-theme', next);
+        try { localStorage.setItem('sb_theme', next); } catch (e) {}
+        syncLoginThemeBtn(next);
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+        syncLoginThemeBtn(document.documentElement.getAttribute('data-theme') || 'light');
+    });
 
     function handlePasswordInput(input) {
         const toggleBtn = document.getElementById('togglePasswordBtn');

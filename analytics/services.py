@@ -98,7 +98,7 @@ def _get_active_events_context(branch=None):
     """
     Retrieves active or upcoming Local Events & Variables for operational context.
     """
-    today = timezone.now().date()
+    today = timezone.localdate()
     upcoming_limit = today + timedelta(days=21)
     
     events = ExternalVariable.objects.filter(
