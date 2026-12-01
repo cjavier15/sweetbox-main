@@ -35,6 +35,20 @@ class Transaction(models.Model):
     total_amount = models.DecimalField(max_digits=12, decimal_places=2)
     transaction_status = models.CharField(max_length=50) # e.g., 'Completed', 'Voided', 'Refunded'
     transaction_date = models.DateTimeField(auto_now_add=True)
+    idempotency_key = models.CharField(max_length=64, unique=True, null=True, blank=True, db_index=True)
+
+    refund_reason = models.TextField(blank=True, default="")
+    refunded_at = models.DateTimeField(null=True, blank=True)
+    refunded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="processed_refunds"
+    )
+    refund_restocked = models.BooleanField(default=False)
+
+    def save(self, *args, **kwargs):
+        if self.idempotency_key == '':
+            self.idempotency_key = None
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return f"TXN-{self.transaction_ID} | {self.transaction_status}"
@@ -48,7 +62,9 @@ class TransactionItem(models.Model):
     
     quantity = models.IntegerField()
     unit_price = models.DecimalField(max_digits=10, decimal_places=2)
+    discount_amount = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
     subtotal = models.DecimalField(max_digits=12, decimal_places=2)
+    unit_cogs = models.DecimalField(max_digits=10, decimal_places=4, default=0.0000)
 
     def __str__(self):
         return f"{self.quantity}x {self.product.product_name} (TXN-{self.transaction.transaction_ID})"

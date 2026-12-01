@@ -2,6 +2,7 @@ from decimal import Decimal, ROUND_HALF_UP
 from django.db import transaction
 from django.utils import timezone
 from inventory.models import BillOfMaterial, IngredientStock, ProductStock, StockAdjustment
+from inventory.utils import convert_measurement_unit, is_batch_expired
 from accounts.models import AuditLog
 from pos.models import Transaction, TransactionItem, Product, PaymentRecord
 
@@ -22,12 +23,13 @@ def calculate_pos_discount_and_totals(resolved_items, discount_type='', discount
     Enforce the Philippine Senior Citizen / PWD personal-consumption discount rule:
     20% applies strictly to at most N beverage units and at most N food/pastry/cake units
     (highest-priced eligible units first), where N = discount_id_count (>= 1).
+    Returns aggregate totals plus item-level discount allocations matching index order.
     """
     subtotal = Decimal('0.00')
-    bev_unit_prices = []
-    food_unit_prices = []
+    bev_candidates = []
+    food_candidates = []
 
-    for item in resolved_items:
+    for idx, item in enumerate(resolved_items):
         product = item['product']
         qty = int(item['quantity'])
         unit_price = Decimal(str(item['unit_price']))
@@ -37,10 +39,12 @@ def calculate_pos_discount_and_totals(resolved_items, discount_type='', discount
             raise ValueError("Item unit price cannot be negative.")
         subtotal += (unit_price * qty)
 
-        bucket = bev_unit_prices if is_beverage_product(product) else food_unit_prices
-        bucket.extend([unit_price] * qty)
+        bucket = bev_candidates if is_beverage_product(product) else food_candidates
+        for _ in range(qty):
+            bucket.append((unit_price, idx))
 
     subtotal = subtotal.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+    item_discounts = [Decimal('0.00') for _ in resolved_items]
 
     d_type_lower = str(discount_type or '').strip().lower()
     is_senior_pwd = bool(d_type_lower and any(tok in d_type_lower for tok in ('senior', 'pwd')))
@@ -53,6 +57,7 @@ def calculate_pos_discount_and_totals(resolved_items, discount_type='', discount
             'discount_id_count': 0,
             'beverages_discounted': 0,
             'food_discounted': 0,
+            'item_discounts': item_discounts,
         }
 
     if isinstance(discount_id_count, bool):
@@ -64,16 +69,30 @@ def calculate_pos_discount_and_totals(resolved_items, discount_type='', discount
     if id_count < 1:
         raise ValueError("Number of valid Senior Citizen / PWD IDs must be at least 1.")
 
-    bev_unit_prices.sort(reverse=True)
-    food_unit_prices.sort(reverse=True)
+    bev_candidates.sort(key=lambda x: x[0], reverse=True)
+    food_candidates.sort(key=lambda x: x[0], reverse=True)
 
-    eligible_bev = bev_unit_prices[:id_count]
-    eligible_food = food_unit_prices[:id_count]
-    eligible_subtotal = sum(eligible_bev, Decimal('0.00')) + sum(eligible_food, Decimal('0.00'))
+    eligible_bev = bev_candidates[:id_count]
+    eligible_food = food_candidates[:id_count]
+    eligible_subtotal = sum((x[0] for x in eligible_bev), Decimal('0.00')) + sum((x[0] for x in eligible_food), Decimal('0.00'))
 
     discount_amount = (eligible_subtotal * Decimal('0.20')).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
     if discount_amount > subtotal:
         discount_amount = subtotal
+
+    eligible_by_idx = {}
+    for price_val, idx in eligible_bev + eligible_food:
+        eligible_by_idx[idx] = eligible_by_idx.get(idx, Decimal('0.00')) + price_val
+
+    for idx, elig_sum in eligible_by_idx.items():
+        item_discounts[idx] = (elig_sum * Decimal('0.20')).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+
+    if eligible_by_idx:
+        diff = discount_amount - sum(item_discounts, Decimal('0.00'))
+        if diff != Decimal('0.00'):
+            top_idx = max(eligible_by_idx.keys(), key=lambda i: eligible_by_idx[i])
+            item_discounts[top_idx] = max(Decimal('0.00'), item_discounts[top_idx] + diff)
+
     total = (subtotal - discount_amount).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
 
     return {
@@ -83,7 +102,24 @@ def calculate_pos_discount_and_totals(resolved_items, discount_type='', discount
         'discount_id_count': id_count,
         'beverages_discounted': len(eligible_bev),
         'food_discounted': len(eligible_food),
+        'item_discounts': item_discounts,
     }
+
+
+def compute_product_unit_bom_cogs(product):
+    """
+    Computes the exact BOM material unit cost snapshot for 1 unit of a product
+    using unit-converted ingredient cost_per_unit values.
+    """
+    if not product:
+        return Decimal('0.0000')
+    total = Decimal('0.0000')
+    boms = product.bom_ingredients.select_related('ingredient').all()
+    for bom in boms:
+        ing = bom.ingredient
+        conv_qty = convert_to_ingredient_unit(bom.quantity_required, bom.measurement_unit, ing.measurement_unit)
+        total += conv_qty * Decimal(str(ing.cost_per_unit or 0))
+    return total.quantize(Decimal('0.0001'), rounding=ROUND_HALF_UP)
 
 def is_hub_branch(branch):
     if not branch:
@@ -91,20 +127,7 @@ def is_hub_branch(branch):
     return bool(getattr(branch, 'main_hub', False) or getattr(branch, 'branch_ID', None) == 1 or 'ibaan' in getattr(branch, 'name', '').lower())
 
 def convert_to_ingredient_unit(req_qty, bom_unit, ing_unit):
-    b_unit = (bom_unit or '').strip().lower()
-    i_unit = (ing_unit or '').strip().lower()
-    val = Decimal(str(req_qty))
-    if b_unit == i_unit:
-        return val
-    if b_unit in ['g', 'grams'] and i_unit == 'kg':
-        return val / Decimal('1000')
-    if b_unit == 'kg' and i_unit in ['g', 'grams']:
-        return val * Decimal('1000')
-    if b_unit in ['ml', 'milliliters'] and i_unit in ['l', 'liter', 'liters']:
-        return val / Decimal('1000')
-    if b_unit in ['l', 'liter', 'liters'] and i_unit in ['ml', 'milliliters']:
-        return val * Decimal('1000')
-    return val
+    return convert_measurement_unit(req_qty, bom_unit, ing_unit)
 
 # Alias for backward-compatibility
 convert_bom_to_ing_unit = convert_to_ingredient_unit
@@ -120,7 +143,29 @@ def process_pos_transaction(
     discount_amount=None,
     total=None,
     discount_id_count=1,
+    idempotency_key=None,
+    amount_tendered=None,
 ):
+    clean_idem_key = str(idempotency_key).strip()[:64] if idempotency_key else None
+    if clean_idem_key == '':
+        clean_idem_key = None
+
+    if clean_idem_key:
+        existing_txn = (
+            Transaction.objects.select_for_update()
+            .filter(idempotency_key=clean_idem_key)
+            .prefetch_related('items__product', 'payments')
+            .first()
+        )
+        if existing_txn:
+            existing_txn._recovered = True
+            existing_txn._discount_breakdown = {
+                'discount_id_count': 0,
+                'beverages_discounted': 0,
+                'food_discounted': 0,
+            }
+            return existing_txn
+
     resolved_items = []
     for item in items_data:
         prod_val = item.get('product') if 'product' in item else item.get('product_id')
@@ -139,6 +184,16 @@ def process_pos_transaction(
     calc_subtotal = totals_info['subtotal']
     calc_discount = totals_info['discount_amount']
     calc_total = totals_info['total']
+    item_discounts = totals_info['item_discounts']
+
+    # Server-side arithmetic reconciliation check
+    if (calc_subtotal - calc_discount).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP) != calc_total:
+        raise ValueError("Transaction arithmetic reconciliation failed (subtotal - discount != total).")
+
+    if amount_tendered is not None and str(amount_tendered).strip() != '':
+        tendered_dec = Decimal(str(amount_tendered)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+        if tendered_dec < calc_total:
+            raise ValueError(f"Amount tendered (₱{tendered_dec}) cannot be less than total due (₱{calc_total}).")
 
     # 1. Create Transaction Record using server-computed totals
     txn = Transaction.objects.create(
@@ -148,8 +203,10 @@ def process_pos_transaction(
         discount_type=discount_type,
         discount_amount=calc_discount,
         total_amount=calc_total,
-        transaction_status='Completed'
+        transaction_status='Completed',
+        idempotency_key=clean_idem_key,
     )
+    txn._recovered = False
     txn._discount_breakdown = totals_info
 
     is_hub = is_hub_branch(branch)
@@ -158,17 +215,21 @@ def process_pos_transaction(
     now = timezone.now()
 
     # 2. Process Items and Analyze Requirements
-    for item in resolved_items:
+    for idx, item in enumerate(resolved_items):
         product = item['product']
         quantity_sold = item['quantity']
         unit_price = item['unit_price']
+        item_disc = item_discounts[idx] if idx < len(item_discounts) else Decimal('0.00')
+        item_unit_cogs = compute_product_unit_bom_cogs(product)
 
         TransactionItem.objects.create(
             transaction=txn,
             product=product,
             quantity=quantity_sold,
             unit_price=unit_price,
-            subtotal=unit_price * quantity_sold
+            discount_amount=item_disc,
+            subtotal=(unit_price * quantity_sold).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP),
+            unit_cogs=item_unit_cogs,
         )
 
         is_cake_or_pastry = is_cake_or_pastry_prod(product)
@@ -232,7 +293,7 @@ def process_pos_transaction(
             prod_names = ", ".join(list(set(ingredient_products_map.get(ing, []))))
             if not ing_stock:
                 raise ValueError(f"Insufficient or expired ingredient '{ing.ingredient_name}' for {prod_names} (Need {total_needed} {ing.measurement_unit}, Available 0 {ing.measurement_unit}).")
-            if ing_stock.expiry_date and ing_stock.expiry_date <= now:
+            if ing_stock.expiry_date and is_batch_expired(ing_stock.expiry_date, now=now):
                 raise ValueError(f"Insufficient or expired ingredient '{ing.ingredient_name}' for {prod_names} (Expired on {ing_stock.expiry_date.strftime('%Y-%m-%d')}).")
             if ing_stock.quantity_available < total_needed:
                 raise ValueError(f"Insufficient or expired ingredient '{ing.ingredient_name}' for {prod_names} (Need {total_needed} {ing.measurement_unit}, Available {ing_stock.quantity_available} {ing.measurement_unit}).")
@@ -262,12 +323,14 @@ def process_pos_transaction(
         pm_method = str(payment_data) if payment_data else 'Cash'
         ref_num = None
 
-    PaymentRecord.objects.create(
+    pm_record = PaymentRecord.objects.create(
         transaction=txn,
         amount_paid=calc_total,
         payment_method=pm_method,
         reference_number=ref_num if ref_num else None
     )
+    if pm_record.amount_paid < calc_total:
+        raise ValueError("Payment record amount_paid is below transaction total.")
 
     AuditLog.objects.create(
         user=user,
@@ -277,3 +340,75 @@ def process_pos_transaction(
     )
 
     return txn
+
+
+@transaction.atomic
+def process_pos_refund(txn_id, branch, user, refund_reason, restock_items=False):
+    """
+    Executes a POS financial refund with mandatory refund_reason and strict
+    food-safety physical disposition separation:
+    - restock_items=False (default): Financial reversal ONLY; sellable stock unchanged; logs spoilage/non-resellable entry.
+    - restock_items=True: Restores ONLY pre-made finished goods (cakes/pastries) ProductStock; NEVER restores raw ingredients.
+    """
+    clean_reason = str(refund_reason or '').strip()
+    if not clean_reason:
+        raise ValueError("A mandatory refund reason must be provided.")
+
+    txn = Transaction.objects.select_for_update().get(transaction_ID=txn_id, branch=branch)
+    if txn.transaction_status == 'Refunded':
+        raise ValueError("Transaction has already been refunded.")
+
+    do_restock = bool(restock_items)
+    restocked_skus = []
+
+    for item in txn.items.select_related('product__category').all():
+        product = item.product
+        is_premade = is_cake_or_pastry_prod(product)
+
+        if do_restock and is_premade:
+            stock, _ = ProductStock.objects.select_for_update().get_or_create(
+                branch=txn.branch, product=product,
+                defaults={'quantity_available': Decimal('0.00'), 'reorder_threshold': Decimal('5.00')}
+            )
+            stock.quantity_available += Decimal(str(item.quantity))
+            stock.save()
+
+            StockAdjustment.objects.create(
+                user=user,
+                product_inventory=stock,
+                adjustment_type='Refund Restock',
+                quantity_change=Decimal(str(item.quantity)),
+                reason=f"POS Refund TXN-{txn.transaction_ID}: {clean_reason}"
+            )
+            restocked_skus.append(f"{item.quantity}x {product.product_name}")
+        else:
+            # Never restore raw ingredients or resellable counts for made-to-order / non-resellable food
+            prod_stock = ProductStock.objects.select_for_update().filter(branch=txn.branch, product=product).first()
+            if prod_stock:
+                StockAdjustment.objects.create(
+                    user=user,
+                    product_inventory=prod_stock,
+                    adjustment_type='Refund Spoilage/Non-Resellable',
+                    quantity_change=Decimal('0.00'),
+                    reason=f"POS Refund TXN-{txn.transaction_ID} (Financial Only — {item.quantity}x {product.product_name}): {clean_reason}"
+                )
+
+    txn.transaction_status = 'Refunded'
+    txn.refund_reason = clean_reason
+    txn.refunded_at = timezone.now()
+    txn.refunded_by = user
+    txn.refund_restocked = bool(do_restock and len(restocked_skus) > 0)
+    txn.save()
+
+    disp_label = f"Restocked ({', '.join(restocked_skus)})" if restocked_skus else "Financial Only (No Physical Restock)"
+    AuditLog.objects.create(
+        user=user,
+        action="Refund",
+        module="POS",
+        details=(
+            f"Refunded TXN-{txn.transaction_ID} totaling ₱{txn.total_amount} "
+            f"(Subtotal ₱{txn.subtotal_amount}, Discount ₱{txn.discount_amount}) | "
+            f"Disposition: {disp_label} | Reason: {clean_reason}"
+        )
+    )
+    return txn, restocked_skus

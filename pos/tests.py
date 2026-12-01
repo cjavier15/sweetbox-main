@@ -103,9 +103,13 @@ class POSTransactionTests(TestCase):
         res_owner = self.client.delete(f'/api/pos/refund/{txn.transaction_ID}/')
         self.assertEqual(res_owner.status_code, 403)
 
-        # Staff can refund
+        # Staff can refund (with mandatory refund_reason; restock_items=True explicitly chosen for undamaged physical return)
         self.client.force_authenticate(user=self.staff)
-        res_staff = self.client.delete(f'/api/pos/refund/{txn.transaction_ID}/')
+        res_staff = self.client.delete(
+            f'/api/pos/refund/{txn.transaction_ID}/',
+            {'refund_reason': 'Customer changed mind at counter', 'restock_items': True},
+            format='json',
+        )
         self.assertEqual(res_staff.status_code, 200)
 
         txn.refresh_from_db()
@@ -356,5 +360,113 @@ class POSTransactionTests(TestCase):
         # Ibaan Hub remains completely untouched
         self.assertEqual(hub_tea.quantity_available, Decimal('10.00'))
         self.assertEqual(hub_beef.quantity_available, Decimal('10.00'))
+
+    def test_senior_pwd_item_level_discount_and_unit_cogs_snapshot(self):
+        """Enforces 1 beverage + 1 food per SC ID on cheapest units, stamps TransactionItem.discount_amount & unit_cogs."""
+        from inventory.models import Ingredient, IngredientStock, BillOfMaterial
+        bev_cat = ProductCategory.objects.create(category_name="Beverages")
+        coffee = Product.objects.create(category=bev_cat, product_name="Americano", price=100.00, is_active=True)
+        ProductStock.objects.create(branch=self.branch, product=coffee, quantity_available=Decimal('20.00'))
+
+        beans = Ingredient.objects.create(ingredient_name="Beans", measurement_unit="kg", cost_per_unit=Decimal('400.00'))
+        IngredientStock.objects.create(branch=self.branch, ingredient=beans, quantity_available=Decimal('10.00'))
+        BillOfMaterial.objects.create(product=coffee, ingredient=beans, quantity_required=Decimal('0.05'), measurement_unit='kg')  # 20.00 unit_cogs
+
+        self.client.force_authenticate(user=self.staff)
+        # 2 coffees (100 each -> 1 discounted by 20) + 2 croissants (120 each -> 1 discounted by 24)
+        # Subtotal = 440.00, Discount = 44.00, Total = 396.00
+        res = self.client.post('/api/pos/checkout/', {
+            'items': [
+                {'product_id': coffee.product_ID, 'quantity': 2, 'unit_price': 100.00},
+                {'product_id': self.product.product_ID, 'quantity': 2, 'unit_price': 120.00},
+            ],
+            'discount_type': 'Senior Citizen',
+            'discount_id_count': 1,
+            'payment_method': 'Cash',
+            'amount_tendered': 500.00,
+        }, format='json')
+        self.assertEqual(res.status_code, 201)
+        txn = Transaction.objects.get(pk=res.data['transaction_ID'])
+        self.assertEqual(txn.discount_amount, Decimal('44.00'))
+        self.assertEqual(txn.total_amount, Decimal('396.00'))
+
+        coffee_item = txn.items.get(product=coffee)
+        pastry_item = txn.items.get(product=self.product)
+        self.assertEqual(coffee_item.discount_amount, Decimal('20.00'))
+        self.assertEqual(pastry_item.discount_amount, Decimal('24.00'))
+        self.assertEqual(coffee_item.unit_cogs, Decimal('20.0000'))
+
+    def test_refund_requires_mandatory_reason_and_food_safety_default(self):
+        """Blank refund_reason returns 400; default restock_items=False keeps physical stock unchanged for food safety."""
+        from accounts.models import AuditLog
+        self.stock.quantity_available = Decimal('10.00')
+        self.stock.save()
+        txn = Transaction.objects.create(
+            branch=self.branch, user=self.staff, subtotal_amount=Decimal('120.00'),
+            total_amount=Decimal('120.00'), transaction_status='Completed'
+        )
+        TransactionItem.objects.create(
+            transaction=txn, product=self.product, quantity=1,
+            unit_price=Decimal('120.00'), subtotal=Decimal('120.00')
+        )
+
+        self.client.force_authenticate(user=self.staff)
+        # Missing refund_reason -> 400
+        res_missing = self.client.post(f'/api/pos/refund/{txn.transaction_ID}/', {}, format='json')
+        self.assertEqual(res_missing.status_code, 400)
+
+        # Valid refund without restock_items (defaults False) -> does not return food to stock
+        res_ok = self.client.post(
+            f'/api/pos/refund/{txn.transaction_ID}/',
+            {'refund_reason': 'Incorrect drink temperature'},
+            format='json',
+        )
+        self.assertEqual(res_ok.status_code, 200)
+        txn.refresh_from_db()
+        self.stock.refresh_from_db()
+        self.assertEqual(txn.transaction_status, 'Refunded')
+        self.assertFalse(txn.refund_restocked)
+        self.assertEqual(txn.refund_reason, 'Incorrect drink temperature')
+        self.assertEqual(self.stock.quantity_available, Decimal('10.00'))
+        self.assertTrue(AuditLog.objects.filter(action="Refund", user=self.staff).exists())
+
+    def test_idempotent_checkout_prevents_duplicate_deduction(self):
+        """Retrying checkout with the same idempotency_key returns existing transaction (200) without double deducting."""
+        self.stock.quantity_available = Decimal('10.00')
+        self.stock.save()
+        self.client.force_authenticate(user=self.staff)
+        payload = {
+            'idempotency_key': 'pos-idem-unique-key-001',
+            'items': [{'product_id': self.product.product_ID, 'quantity': 2, 'unit_price': 120.00}],
+            'payment_method': 'Cash',
+            'amount_tendered': 300.00,
+        }
+        res1 = self.client.post('/api/pos/checkout/', payload, format='json')
+        self.assertEqual(res1.status_code, 201)
+        self.assertFalse(res1.data.get('recovered', False))
+
+        res2 = self.client.post('/api/pos/checkout/', payload, format='json')
+        self.assertEqual(res2.status_code, 200)
+        self.assertTrue(res2.data.get('recovered'))
+        self.assertEqual(res1.data['transaction_ID'], res2.data['transaction_ID'])
+        self.assertEqual(Transaction.objects.filter(idempotency_key='pos-idem-unique-key-001').count(), 1)
+
+        self.stock.refresh_from_db()
+        self.assertEqual(self.stock.quantity_available, Decimal('8.00'))
+
+    def test_checkout_insufficient_cash_atomic_rollback(self):
+        """Cash amount_tendered < total rejects checkout (400) and rolls back any stock deduction."""
+        self.stock.quantity_available = Decimal('10.00')
+        self.stock.save()
+        self.client.force_authenticate(user=self.staff)
+        res = self.client.post('/api/pos/checkout/', {
+            'items': [{'product_id': self.product.product_ID, 'quantity': 2, 'unit_price': 120.00}],
+            'payment_method': 'Cash',
+            'amount_tendered': 100.00,
+        }, format='json')
+        self.assertEqual(res.status_code, 400)
+        self.stock.refresh_from_db()
+        self.assertEqual(self.stock.quantity_available, Decimal('10.00'))
+
 
 

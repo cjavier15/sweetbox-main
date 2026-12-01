@@ -10,6 +10,8 @@ from .views import (
     SubmitRestockView, 
     ProcessRestockView,
     ProductTransferView,
+    ProductTransferActionView,
+    IncomingTransferListView,
     CategoryListView,
     BranchProductAssignmentView,
     UpdateConstraintParameterView
@@ -24,6 +26,8 @@ urlpatterns = [
     path('bom/delete/<int:product_id>/', ProductDeleteView.as_view(), name='bom_delete_api'),
     path('produce/', ProduceProductView.as_view(), name='produce_product_api'),
     path('transfer/', ProductTransferView.as_view(), name='product_transfer_api'),
+    path('transfer/<int:transfer_id>/action/', ProductTransferActionView.as_view(), name='product_transfer_action_api'),
+    path('transfers/incoming/', IncomingTransferListView.as_view(), name='incoming_transfers_api'),
     path('branch-assignment/', BranchProductAssignmentView.as_view(), name='branch_product_assignment_api'),
     path('adjust/', ManualStockAdjustmentView.as_view(), name='stock_adjust_api'),
     path('constraints/update/', UpdateConstraintParameterView.as_view(), name='update-constraints'),

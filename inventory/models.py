@@ -126,6 +126,7 @@ class ConstraintParameter(models.Model):
     max_order_quantity = models.DecimalField(max_digits=10, decimal_places=2, default=9999.00)
     production_limit = models.DecimalField(max_digits=10, decimal_places=2, default=9999.00)
     capacity_limit = models.DecimalField(max_digits=10, decimal_places=2, default=9999.00)
+    budget_limit = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
     latest_update = models.DateTimeField(auto_now=True)
 
     def __str__(self):
@@ -133,6 +134,14 @@ class ConstraintParameter(models.Model):
         return f"Constraints for {item_name} at {self.branch.name}"
 
 class ProductTransfer(models.Model):
+    STATUS_CHOICES = [
+        ('Pending', 'Pending'),
+        ('Dispatched', 'Dispatched'),
+        ('Received', 'Received'),
+        ('Incomplete', 'Incomplete'),
+        ('Rejected', 'Rejected'),
+    ]
+
     transfer_ID = models.AutoField(primary_key=True)
     product = models.ForeignKey('pos.Product', related_name='transfers', on_delete=models.CASCADE)
     source_branch = models.ForeignKey('accounts.Branch', related_name='outgoing_transfers', on_delete=models.CASCADE)
@@ -142,8 +151,15 @@ class ProductTransfer(models.Model):
     transfer_date = models.DateTimeField(auto_now_add=True)
     notes = models.TextField(blank=True, null=True)
 
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='Pending')
+    received_quantity = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    received_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name='received_transfers')
+    received_at = models.DateTimeField(null=True, blank=True)
+    dispatched_at = models.DateTimeField(null=True, blank=True)
+    rejection_reason = models.TextField(blank=True, default='')
+
     def __str__(self):
-        return f"Transfer #{self.transfer_ID}: {self.quantity} x {self.product.product_name} ({self.source_branch.name} -> {self.destination_branch.name})"
+        return f"Transfer #{self.transfer_ID} [{self.status}]: {self.quantity} x {self.product.product_name} ({self.source_branch.name} -> {self.destination_branch.name})"
 
 @receiver(post_save, sender=IngredientStock)
 def auto_calculate_unit_cost(sender, instance, **kwargs):

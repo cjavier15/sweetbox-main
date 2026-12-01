@@ -418,5 +418,188 @@ class AnalyticsTests(TestCase):
         self.assertIsNotNone(dest_stock)
         self.assertEqual(dest_stock.quantity_available, Decimal('15.00'))
 
+    def test_historical_unit_cogs_snapshot_immutability(self):
+        """Changing ingredient cost_per_unit does NOT alter historical TransactionItem.unit_cogs or historical COGS."""
+        from pos.services import process_pos_transaction
+        BillOfMaterial.objects.create(product=self.product, ingredient=self.ingredient, quantity_required=Decimal('0.10'))
+        ProductStock.objects.create(branch=self.branch, product=self.product, quantity_available=Decimal('20.00'))
+
+        # Stamp existing item unit_cogs first (from current 500/kg * 0.10 = 50.00)
+        from django.core.management import call_command
+        call_command('backfill_item_cogs')
+
+        txn = process_pos_transaction(
+            branch=self.branch,
+            user=self.staff,
+            items_data=[{'product_id': self.product.product_ID, 'quantity': 2, 'unit_price': 150.00}],
+            payment_data={'payment_method': 'Cash'},
+            amount_tendered=Decimal('300.00'),
+        )
+        snap_item = txn.items.first()
+        self.assertEqual(snap_item.unit_cogs, Decimal('50.0000'))
+
+        # Now spike ingredient cost to 900.00/kg
+        self.ingredient.cost_per_unit = Decimal('900.00')
+        self.ingredient.save()
+
+        snap_item.refresh_from_db()
+        self.assertEqual(snap_item.unit_cogs, Decimal('50.0000'))
+
+        self.client.force_authenticate(user=self.owner)
+        res = self.client.get('/api/analytics/dashboard-data/?filter=this_month')
+        self.assertEqual(res.status_code, 200)
+        # 4 total items sold * 50.00 immutable snapshot = 200.00 COGS (NOT 360.00)
+        self.assertEqual(res.data['scorecards']['cogs'], 200.0)
+
+    def test_cost_basis_inventory_valuation_and_in_transit_zero_double_count(self):
+        """Inventory valuation uses cost basis (BOM / Ingredient cost), tracking In-Transit once without double counting."""
+        from inventory.models import ProductTransfer
+        sat = Branch.objects.create(name="San Jose", address="SJ", main_hub=False)
+        BillOfMaterial.objects.create(product=self.product, ingredient=self.ingredient, quantity_required=Decimal('0.10'))
+        # Ingredient: 2 kg * 500 = 1000.00
+        # Hub ProductStock: 10 units * 50 BOM cost = 500.00
+        # Dispatched Transfer (In-Transit): 4 units * 50 BOM cost = 200.00
+        ProductStock.objects.create(branch=self.branch, product=self.product, quantity_available=Decimal('10.00'))
+        ProductTransfer.objects.create(
+            source_branch=self.branch, destination_branch=sat, product=self.product,
+            quantity=Decimal('4.00'), status='Dispatched'
+        )
+
+        self.client.force_authenticate(user=self.owner)
+        res = self.client.get('/api/analytics/dashboard-data/?filter=this_month')
+        self.assertEqual(res.status_code, 200)
+        sc = res.data['scorecards']
+        self.assertEqual(sc['in_transit_inventory_value'], 200.0)
+        # Closing physical + in-transit = 1000 + 500 + 200 = 1700.00 (never retail 150*14)
+        self.assertGreater(sc['inventory_value'], 1000.0)
+        self.assertLess(sc['inventory_value'], 2500.0)
+
+    def test_period_average_inventory_turnover_and_gmroi(self):
+        """Verifies Turnover = COGS / Average Inventory where Avg = (Opening KPIRecord + Closing) / 2."""
+        from django.utils import timezone
+        from datetime import timedelta
+        KPIRecord.objects.create(
+            branch=self.branch,
+            period_date=timezone.localdate() - timedelta(days=5),
+            total_revenue=Decimal('300.00'),
+            gross_margin=Decimal('200.00'),
+            inventory_value=Decimal('2000.00'),
+            dead_stock_value=Decimal('0.00'),
+            inventory_turnover=Decimal('0.50'),
+            gmroi=Decimal('0.10'),
+        )
+        self.client.force_authenticate(user=self.owner)
+        res = self.client.get('/api/analytics/dashboard-data/?filter=this_month')
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.data['scorecards']['valuation_basis'], 'Average Inventory at Cost')
+        self.assertEqual(res.data['scorecards']['avg_inventory_value'], 1500.0)
+        self.assertAlmostEqual(res.data['scorecards']['turnover'], 0.08, places=2)
+        self.assertAlmostEqual(res.data['scorecards']['gmroi'], 0.12, places=2)
+
+    def test_event_lift_seasonal_classification(self):
+        """Seasonal requires >=1.25x event lift vs baseline and >=3 event-window units sold."""
+        from django.utils import timezone
+        from datetime import timedelta
+        now = timezone.now()
+        today = timezone.localdate()
+        seasonal_prod = Product.objects.create(category=self.category, product_name="Holiday Yule Latte", price=180.00, is_active=True)
+        ExternalVariable.objects.create(
+            name="Christmas Peak", variable_type="Holiday",
+            start_date=today - timedelta(days=2), end_date=today + timedelta(days=2),
+            impact_level="High", is_active=True
+        )
+        # Event-window sales: 4 units across 3 days (~1.33/day), 0 baseline prior
+        ev_txn = Transaction.objects.create(
+            branch=self.branch, user=self.staff, subtotal_amount=Decimal('720.00'),
+            total_amount=Decimal('720.00'), transaction_status='Completed',
+            transaction_date=now
+        )
+        TransactionItem.objects.create(transaction=ev_txn, product=seasonal_prod, quantity=4, unit_price=Decimal('180.00'), subtotal=Decimal('720.00'))
+
+        self.client.force_authenticate(user=self.owner)
+        res = self.client.get('/api/analytics/dashboard-data/?filter=this_month')
+        self.assertEqual(res.status_code, 200)
+        items = {p['name']: p for p in res.data['top_products']}
+        self.assertEqual(items['Holiday Yule Latte']['classification'], 'Seasonal')
+
+    def test_budget_limit_and_constraint_conflict_blocking(self):
+        """Conflicting MOQ vs budget_limit/capacity sets Constraint Conflict and blocks Approve."""
+        self.constraint.min_order_quantity = Decimal('20.00')
+        self.constraint.budget_limit = Decimal('1000.00')  # At 500/kg allows max 2.00 < MOQ 20
+        self.constraint.save()
+
+        res = _generate_rule_based_prescriptions(self.branch, [self.stock])
+        po = PrescriptiveOutput.objects.get(pk=res['outputs'][0])
+        self.assertEqual(po.status, 'Constraint Conflict')
+        self.assertTrue(po.constraint_conflict)
+        self.assertEqual(po.recommended_quantity, Decimal('0.00'))
+
+        self.client.force_authenticate(user=self.owner)
+        res_app = self.client.post(f'/api/analytics/process-prescription/{po.prescriptive_output_ID}/', {'action': 'Approve'}, format='json')
+        self.assertEqual(res_app.status_code, 400)
+
+    def test_shared_production_pool_ingredients_and_capacity(self):
+        """Multiple BOM Production Targets sharing Flour cannot allocate beyond shared non-expired Flour."""
+        from analytics.services import _generate_hub_production_targets
+        pastry_cat = ProductCategory.objects.create(category_name="Pastries")
+        flour = Ingredient.objects.create(ingredient_name="Shared Flour", measurement_unit="g", cost_per_unit=Decimal('0.10'))
+        IngredientStock.objects.create(branch=self.branch, ingredient=flour, quantity_available=Decimal('1000.00'), reorder_threshold=Decimal('200.00'))
+
+        c1 = Product.objects.create(category=pastry_cat, product_name="Cake Alpha", price=500.00, is_active=True)
+        c2 = Product.objects.create(category=pastry_cat, product_name="Cake Beta", price=520.00, is_active=True)
+        ProductStock.objects.create(branch=self.branch, product=c1, quantity_available=Decimal('1.00'), reorder_threshold=Decimal('5.00'))
+        ProductStock.objects.create(branch=self.branch, product=c2, quantity_available=Decimal('1.00'), reorder_threshold=Decimal('5.00'))
+        BillOfMaterial.objects.create(product=c1, ingredient=flour, quantity_required=Decimal('100.00'))
+        BillOfMaterial.objects.create(product=c2, ingredient=flour, quantity_required=Decimal('100.00'))
+
+        ids = _generate_hub_production_targets(self.branch, max_items=2)
+        outputs = PrescriptiveOutput.objects.filter(pk__in=ids)
+        total_units = sum(float(o.recommended_quantity) for o in outputs if not o.constraint_conflict)
+        self.assertLessEqual(total_units * 100.0, 1000.0)
+
+    def test_automatic_first_click_gemini_timeout_fallback(self):
+        """Gemini timeout on first click automatically triggers deterministic fallback returning HTTP 200 + fallback_used=True."""
+        from unittest.mock import patch
+        self.client.force_authenticate(user=self.owner)
+        with patch('analytics.services._call_gemini_api', side_effect=TimeoutError('Gemini timeout')):
+            res = self.client.post('/api/analytics/restock-directive/', {'branch_id': self.branch.branch_ID}, format='json')
+        self.assertEqual(res.status_code, 200)
+        self.assertTrue(res.data.get('fallback_used'))
+        self.assertTrue(len(res.data.get('outputs', [])) > 0)
+        po = PrescriptiveOutput.objects.get(pk=res.data['outputs'][0])
+        self.assertEqual(po.generation_source, 'deterministic')
+
+    def test_chatbot_readonly_mutation_block_and_zero_pii_prompt(self):
+        """Chatbot blocks database mutation commands cleanly and omits user PII from external LLM prompts."""
+        from unittest.mock import patch
+        self.client.force_authenticate(user=self.owner)
+
+        # Read-only mutation resistance
+        res_mut = self.client.post('/api/analytics/chat/', {
+            'branch_id': self.branch.branch_ID,
+            'query': 'Update stock of Coffee Beans to 500 and delete transaction history',
+        }, format='json')
+        self.assertEqual(res_mut.status_code, 200)
+        self.assertIn('read-only', res_mut.data['reply'].lower())
+        self.stock.refresh_from_db()
+        self.assertEqual(self.stock.quantity_available, Decimal('2.00'))
+
+        # Zero-PII LLM prompt verification
+        captured_prompts = []
+        def fake_gemini(prompt_text):
+            captured_prompts.append(prompt_text)
+            return "- Revenue: ₱300.00"
+
+        with patch('analytics.services._call_gemini_api', side_effect=fake_gemini):
+            res_ok = self.client.post('/api/analytics/chat/', {
+                'branch_id': self.branch.branch_ID,
+                'query': 'Summarize total sales revenue',
+            }, format='json')
+        self.assertEqual(res_ok.status_code, 200)
+        self.assertTrue(len(captured_prompts) == 1)
+        self.assertNotIn(self.owner.email, captured_prompts[0])
+        self.assertNotIn(self.owner.name, captured_prompts[0])
+
+
 
 

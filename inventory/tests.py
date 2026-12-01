@@ -1299,6 +1299,117 @@ class InventoryTests(TestCase):
         self.assertEqual(ok_res.status_code, 200)
         self.assertEqual(ok_res.data['dest_available'], 4.0)
 
+    def test_product_transfer_lifecycle_dispatch_receive_incomplete_rejected(self):
+        """Tests full Pending -> Dispatched -> Received/Incomplete/Rejected ProductTransfer lifecycle."""
+        from inventory.models import ProductTransfer
+        ProductStock.objects.create(branch=self.hub, product=self.product, quantity_available=Decimal('30.00'))
+        sj_branch = Branch.objects.create(name="San Jose", address="San Jose Batangas", main_hub=False)
+        sj_mgr = User.objects.create(name="SJ Mgr", email="sj_xfer_life@sweetbox.ph", role="Branch Manager", branch=sj_branch, is_active=True)
+
+        # 1. Create Dispatched transfer (10 units) -> Hub reduced from 30 to 20; Destination unchanged (0)
+        self.client.force_authenticate(user=self.hub_manager)
+        res_disp = self.client.post('/api/inventory/transfer/', {
+            'destination_branch_id': sj_branch.branch_ID,
+            'product_id': self.product.product_ID,
+            'quantity': 10,
+            'action': 'dispatch',
+        }, format='json')
+        self.assertEqual(res_disp.status_code, 200)
+        xfer_id = res_disp.data['transfer_ID']
+        hub_ps = ProductStock.objects.get(branch=self.hub, product=self.product)
+        self.assertEqual(hub_ps.quantity_available, Decimal('20.00'))
+        self.assertFalse(ProductStock.objects.filter(branch=sj_branch, product=self.product).exists())
+
+        # 2. Satellite Manager receives 8 of 10 (Incomplete)
+        self.client.force_authenticate(user=sj_mgr)
+        res_inc = self.client.post(f'/api/inventory/transfer/{xfer_id}/action/', {
+            'action': 'receive',
+            'received_quantity': 8,
+            'notes': '2 crushed in transit',
+        }, format='json')
+        self.assertEqual(res_inc.status_code, 200)
+        self.assertEqual(res_inc.data['status'], 'Incomplete')
+        dest_ps = ProductStock.objects.get(branch=sj_branch, product=self.product)
+        self.assertEqual(dest_ps.quantity_available, Decimal('8.00'))
+
+        # 3. Create Pending transfer (5 units) -> Hub stays 20; Dispatch -> Hub drops to 15; Reject -> Hub restores to 20
+        self.client.force_authenticate(user=self.hub_manager)
+        res_pend = self.client.post('/api/inventory/transfer/', {
+            'destination_branch_id': sj_branch.branch_ID,
+            'product_id': self.product.product_ID,
+            'quantity': 5,
+            'action': 'pending',
+        }, format='json')
+        self.assertEqual(res_pend.status_code, 200)
+        t2_id = res_pend.data['transfer_ID']
+        hub_ps.refresh_from_db()
+        self.assertEqual(hub_ps.quantity_available, Decimal('20.00'))
+
+        res_d2 = self.client.post(f'/api/inventory/transfer/{t2_id}/action/', {'action': 'dispatch'}, format='json')
+        self.assertEqual(res_d2.status_code, 200)
+        hub_ps.refresh_from_db()
+        self.assertEqual(hub_ps.quantity_available, Decimal('15.00'))
+
+        self.client.force_authenticate(user=sj_mgr)
+        res_rej = self.client.post(f'/api/inventory/transfer/{t2_id}/action/', {
+            'action': 'reject',
+            'rejection_reason': 'Expired packaging upon arrival',
+        }, format='json')
+        self.assertEqual(res_rej.status_code, 200)
+        self.assertEqual(res_rej.data['status'], 'Rejected')
+        hub_ps.refresh_from_db()
+        self.assertEqual(hub_ps.quantity_available, Decimal('20.00'))
+
+    def test_unit_conversion_and_expired_block_in_produce(self):
+        """ProduceProductView converts g->kg cleanly and strictly blocks expired ingredient batches."""
+        from django.utils import timezone
+        from datetime import timedelta
+        flour = Ingredient.objects.create(ingredient_name="Cake Flour", measurement_unit="kg", cost_per_unit=Decimal('80.00'))
+        f_stock = IngredientStock.objects.create(
+            branch=self.hub, ingredient=flour, quantity_available=Decimal('5.00'),
+            expiry_date=timezone.localdate() + timedelta(days=10)
+        )
+        cake_cat = ProductCategory.objects.create(category_name="Cakes")
+        cake = Product.objects.create(category=cake_cat, product_name="Conversion Sponge Cake", price=400.00, is_active=True)
+        BillOfMaterial.objects.create(product=cake, ingredient=flour, quantity_required=Decimal('250.00'), measurement_unit='g')
+        ProductStock.objects.create(branch=self.hub, product=cake, quantity_available=Decimal('0.00'))
+
+        self.client.force_authenticate(user=self.hub_manager)
+        # Produce 2 cakes -> needs 500g = 0.50 kg -> stock goes 5.00 -> 4.50
+        res_ok = self.client.post('/api/inventory/produce/', {'branch_id': self.hub.branch_ID, 'product_id': cake.product_ID, 'quantity': 2}, format='json')
+        self.assertEqual(res_ok.status_code, 201)
+        f_stock.refresh_from_db()
+        self.assertEqual(f_stock.quantity_available, Decimal('4.50'))
+
+        # Mark batch expired -> production strictly blocked (400)
+        f_stock.expiry_date = timezone.localdate() - timedelta(days=1)
+        f_stock.save()
+        res_exp = self.client.post('/api/inventory/produce/', {'branch_id': self.hub.branch_ID, 'product_id': cake.product_ID, 'quantity': 1}, format='json')
+        self.assertEqual(res_exp.status_code, 400)
+
+    def test_unified_stock_classifications_high_stock_and_expired_kpi(self):
+        """Verifies Out of Stock / Critical / Low Stock / In Stock / High Stock rules & LiveStockView expired KPI."""
+        from django.utils import timezone
+        from datetime import timedelta
+        from inventory.utils import classify_stock_status
+
+        self.assertEqual(classify_stock_status(0, 10), 'Out of Stock')
+        self.assertEqual(classify_stock_status(5, 10), 'Critical')
+        self.assertEqual(classify_stock_status(8, 10), 'Low Stock')
+        self.assertEqual(classify_stock_status(15, 10), 'In Stock')
+        self.assertEqual(classify_stock_status(25, 10), 'High Stock')
+
+        exp_ing = Ingredient.objects.create(ingredient_name="Expired Cream", measurement_unit="L", cost_per_unit=Decimal('150.00'))
+        IngredientStock.objects.create(
+            branch=self.hub, ingredient=exp_ing, quantity_available=Decimal('3.00'),
+            reorder_threshold=Decimal('2.00'), expiry_date=timezone.localdate() - timedelta(days=2)
+        )
+        self.client.force_authenticate(user=self.hub_manager)
+        res = self.client.get(f'/api/inventory/stock/?branch={self.hub.branch_ID}')
+        self.assertEqual(res.status_code, 200)
+        self.assertGreaterEqual(res.data['kpis']['expired'], 1)
+
+
 
 
 

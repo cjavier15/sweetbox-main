@@ -15,7 +15,8 @@ from .services import (
     is_cake_or_pastry_prod,
     is_hub_branch,
     convert_to_ingredient_unit,
-    process_pos_transaction
+    process_pos_transaction,
+    process_pos_refund
 )
 
 class ProductListView(generics.ListAPIView):
@@ -63,10 +64,12 @@ class TransactionListView(generics.ListAPIView):
         if user.role != 'Staff' and not user.is_superuser:
             return Transaction.objects.none()
 
-        qs = Transaction.objects.filter(
-            branch=user.branch, 
-            transaction_status='Completed'
-        )
+        include_refunded = str(self.request.query_params.get('include_refunded', '')).strip().lower() in ('true', '1', 'yes')
+        qs = Transaction.objects.filter(branch=user.branch)
+        if include_refunded:
+            qs = qs.filter(transaction_status__in=['Completed', 'Refunded'])
+        else:
+            qs = qs.filter(transaction_status='Completed')
         tz = timezone.get_current_timezone()
         from_date = getattr(self, '_parsed_from_date', None)
         to_date = getattr(self, '_parsed_to_date', None)
@@ -129,6 +132,8 @@ class TransactionCreateView(APIView):
             items_data = vdata['items']
             discount_type = vdata.get('discount_type') or ''
             discount_id_count = vdata.get('discount_id_count', 1)
+            idempotency_key = vdata.get('idempotency_key')
+            amount_tendered = vdata.get('amount_tendered')
 
             # --- E-Wallet Reference Number Validation ---
             payment_method = vdata.get('payment_method', 'Cash')
@@ -153,21 +158,29 @@ class TransactionCreateView(APIView):
                 payment_data={'payment_method': payment_method, 'reference_number': reference_number},
                 discount_type=discount_type,
                 discount_id_count=discount_id_count,
+                idempotency_key=idempotency_key,
+                amount_tendered=amount_tendered,
             )
+            recovered = bool(getattr(txn, '_recovered', False))
             breakdown = getattr(txn, '_discount_breakdown', {})
+            pm_list = list(txn.payments.all())
+            pm_name = pm_list[0].payment_method if pm_list else payment_method
 
             return Response(
                 {
-                    "message": "Transaction successful. Inventory deducted.",
+                    "message": "Existing transaction receipt recovered safely (no duplicate charge)." if recovered else "Transaction successful. Inventory deducted.",
+                    "recovered": recovered,
                     "transaction_ID": txn.transaction_ID,
+                    "idempotency_key": txn.idempotency_key,
                     "subtotal_amount": float(txn.subtotal_amount),
                     "discount_amount": float(txn.discount_amount),
                     "total_amount": float(txn.total_amount),
+                    "payment_method": pm_name,
                     "discount_id_count": breakdown.get('discount_id_count', 0),
                     "beverages_discounted": breakdown.get('beverages_discounted', 0),
                     "food_discounted": breakdown.get('food_discounted', 0),
-                }, 
-                status=status.HTTP_201_CREATED
+                },
+                status=status.HTTP_200_OK if recovered else status.HTTP_201_CREATED
             )
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
@@ -175,93 +188,66 @@ class TransactionCreateView(APIView):
 
 class TransactionRefundView(APIView):
     permission_classes = [IsAuthenticated]
-    
+
+    def _parse_restock_flag(self, request):
+        raw = None
+        if isinstance(request.data, dict) and 'restock_items' in request.data:
+            raw = request.data.get('restock_items')
+        elif 'restock_items' in request.query_params:
+            raw = request.query_params.get('restock_items')
+        if raw is None:
+            return False
+        if isinstance(raw, bool):
+            return raw
+        return str(raw).strip().lower() in ('true', '1', 'yes', 'on')
+
     @db_transaction.atomic
-    def delete(self, request, txn_id):
+    def _handle_refund(self, request, txn_id):
         if request.user.role != 'Staff' and not request.user.is_superuser:
             return Response(
-                {"error": "Access denied. Only Staff can process refunds."}, 
+                {"error": "Access denied. Only Staff can process refunds."},
                 status=status.HTTP_403_FORBIDDEN
             )
-            
-        try:
-            txn = Transaction.objects.get(transaction_ID=txn_id, branch=request.user.branch)
-            if txn.transaction_status == 'Refunded':
-                return Response({"error": "Transaction has already been refunded."}, status=status.HTTP_400_BAD_REQUEST)
-                
-            is_hub = is_hub_branch(txn.branch)
 
-            # 1. Rollback Inventory
-            for item in txn.items.select_related('product__category').all():
-                product = item.product
-                is_cake_or_pastry = is_cake_or_pastry_prod(product)
-
-                if is_cake_or_pastry:
-                    # Restore finished ProductStock
-                    stock, _ = ProductStock.objects.select_for_update().get_or_create(
-                        branch=txn.branch, product=product,
-                        defaults={'quantity_available': Decimal('0.00'), 'reorder_threshold': Decimal('5.00')}
-                    )
-                    stock.quantity_available += Decimal(str(item.quantity))
-                    stock.save()
-
-                    StockAdjustment.objects.create(
-                        user=request.user,
-                        product_inventory=stock,
-                        adjustment_type='Stock-in',
-                        quantity_change=Decimal(str(item.quantity)),
-                        reason=f"POS Refund TXN-{txn.transaction_ID}"
-                    )
-                else:
-                    # Restore ProductStock portion count if a ProductStock record exists for this Made-to-Order item
-                    prod_stock = ProductStock.objects.select_for_update().filter(branch=txn.branch, product=product).first()
-                    if prod_stock:
-                        prod_stock.quantity_available += Decimal(str(item.quantity))
-                        prod_stock.save()
-                        StockAdjustment.objects.create(
-                            user=request.user,
-                            product_inventory=prod_stock,
-                            adjustment_type='Stock-in',
-                            quantity_change=Decimal(str(item.quantity)),
-                            reason=f"POS Refund TXN-{txn.transaction_ID}"
-                        )
-
-                    # Restore raw ingredients to IngredientStock at branch
-                    boms = list(product.bom_ingredients.select_related('ingredient').all())
-                    for bom in boms:
-                        ing = bom.ingredient
-                        deduct_per_serving = convert_to_ingredient_unit(bom.quantity_required, bom.measurement_unit, ing.measurement_unit)
-                        restore_qty = deduct_per_serving * Decimal(str(item.quantity))
-
-                        ing_stock, _ = IngredientStock.objects.select_for_update().get_or_create(
-                            branch=txn.branch, ingredient=ing,
-                            defaults={'quantity_available': Decimal('0.00'), 'total_cost': Decimal('0.00'), 'reorder_threshold': Decimal('10.00')}
-                        )
-                        ing_stock.quantity_available += restore_qty
-                        ing_stock.total_cost += round(ing.cost_per_unit * restore_qty, 2)
-                        ing_stock.save()
-
-                        StockAdjustment.objects.create(
-                            user=request.user,
-                            ingredients_inventory=ing_stock,
-                            adjustment_type='Stock-in',
-                            quantity_change=restore_qty,
-                            reason=f"POS Refund TXN-{txn.transaction_ID}"
-                        )
-                    
-            # 2. Mark as Refunded
-            txn.transaction_status = 'Refunded'
-            txn.save()
-
-            AuditLog.objects.create(
-                user=request.user,
-                action="Refund",
-                module="POS",
-                details=f"Refunded transaction TXN-{txn_id} totaling ₱{txn.total_amount}"
+        refund_reason = ''
+        if isinstance(request.data, dict):
+            refund_reason = str(request.data.get('refund_reason') or '').strip()
+        if not refund_reason:
+            refund_reason = str(request.query_params.get('refund_reason') or '').strip()
+        if not refund_reason:
+            return Response(
+                {"error": "A non-empty refund_reason is mandatory to process any refund."},
+                status=status.HTTP_400_BAD_REQUEST
             )
-            return Response({"message": f"TXN-{txn_id} successfully refunded."})
-            
+
+        restock_items = self._parse_restock_flag(request)
+
+        try:
+            txn, restocked_skus = process_pos_refund(
+                txn_id=txn_id,
+                branch=request.user.branch,
+                user=request.user,
+                refund_reason=refund_reason,
+                restock_items=restock_items,
+            )
+            return Response({
+                "message": f"TXN-{txn_id} successfully refunded.",
+                "transaction_ID": txn.transaction_ID,
+                "transaction_status": txn.transaction_status,
+                "refund_reason": txn.refund_reason,
+                "refund_restocked": txn.refund_restocked,
+                "restocked_items": restocked_skus,
+                "refunded_amount": float(txn.total_amount),
+            }, status=status.HTTP_200_OK)
         except Transaction.DoesNotExist:
             return Response({"error": "Transaction not found."}, status=status.HTTP_404_NOT_FOUND)
+        except ValueError as ve:
+            return Response({"error": str(ve)}, status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, txn_id):
+        return self._handle_refund(request, txn_id)
+
+    def post(self, request, txn_id):
+        return self._handle_refund(request, txn_id)

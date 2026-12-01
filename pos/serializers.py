@@ -3,6 +3,7 @@ from django.utils import timezone
 from rest_framework import serializers
 from .models import ProductCategory, Product, Transaction, TransactionItem
 from inventory.models import ProductStock, IngredientStock
+from inventory.utils import is_batch_expired
 from .services import (
     is_cake_or_pastry_prod,
     is_hub_branch,
@@ -66,7 +67,7 @@ class ProductSerializer(serializers.ModelSerializer):
 
             if not ing_stock or ing_stock.quantity_available <= 0:
                 return 0
-            if ing_stock.expiry_date and ing_stock.expiry_date <= now:
+            if ing_stock.expiry_date and is_batch_expired(ing_stock.expiry_date, now=now):
                 return 0
 
             req_converted = convert_to_ingredient_unit(bom.quantity_required, bom.measurement_unit, ing.measurement_unit)
@@ -88,7 +89,7 @@ class TransactionItemSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = TransactionItem
-        fields = ['product', 'product_name', 'quantity', 'unit_price', 'subtotal']
+        fields = ['product', 'product_name', 'quantity', 'unit_price', 'discount_amount', 'subtotal', 'unit_cogs']
 
 class TransactionSerializer(serializers.ModelSerializer):
     items = TransactionItemSerializer(many=True, read_only=True)
@@ -97,9 +98,12 @@ class TransactionSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Transaction
-        fields = ['transaction_ID', 'branch', 'subtotal_amount', 'discount_type', 
-                  'discount_amount', 'total_amount', 'transaction_status', 
-                  'transaction_date', 'items', 'payment_method']
+        fields = [
+            'transaction_ID', 'branch', 'subtotal_amount', 'discount_type',
+            'discount_amount', 'total_amount', 'transaction_status',
+            'transaction_date', 'idempotency_key', 'refund_reason',
+            'refunded_at', 'refund_restocked', 'items', 'payment_method'
+        ]
 
     def get_payment_method(self, obj):
         payments = list(obj.payments.all())
@@ -126,6 +130,8 @@ class POSCheckoutSerializer(serializers.Serializer):
     reference_number = serializers.CharField(required=False, allow_blank=True, allow_null=True, default=None)
     discount_amount = serializers.DecimalField(max_digits=10, decimal_places=2, required=False, allow_null=True)
     total_amount = serializers.DecimalField(max_digits=12, decimal_places=2, required=False, allow_null=True)
+    amount_tendered = serializers.DecimalField(max_digits=12, decimal_places=2, required=False, allow_null=True)
+    idempotency_key = serializers.CharField(required=False, allow_blank=True, allow_null=True, max_length=64, default=None)
 
     def validate_items(self, value):
         if not value:

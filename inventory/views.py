@@ -17,68 +17,14 @@ from .models import (
 from pos.models import Product, ProductCategory
 from accounts.models import Branch, AuditLog, User
 from pos.services import convert_to_ingredient_unit
-
-EXPIRING_SOON_DAYS = 7
-
-
-def _to_local_date(val):
-    """Safely convert a DateTimeField/DateField/str value into a local Asia/Manila date."""
-    if not val:
-        return None
-    if isinstance(val, datetime):
-        if timezone.is_aware(val):
-            return timezone.localtime(val).date()
-        return val.date()
-    if hasattr(val, 'year') and hasattr(val, 'month') and hasattr(val, 'day'):
-        return val
-    try:
-        return datetime.strptime(str(val).strip()[:10], '%Y-%m-%d').date()
-    except (ValueError, TypeError):
-        return None
-
-
-def _compute_expiry_metadata(stock, qty, today=None, expiring_days=EXPIRING_SOON_DAYS):
-    """
-    Unified backend expiry classification:
-    - Ignores depleted items (qty <= 0) or items without expiry_date.
-    - Expired: qty > 0 and expiry_date < today
-    - Expiring Soon: qty > 0 and 0 <= days_until_expiry <= EXPIRING_SOON_DAYS
-    """
-    if today is None:
-        today = timezone.localdate()
-
-    exp_date = _to_local_date(getattr(stock, 'expiry_date', None))
-    raw_expiry = exp_date.strftime('%Y-%m-%d') if exp_date else ""
-    expiry_display = raw_expiry if raw_expiry else "N/A"
-    days_until_expiry = (exp_date - today).days if exp_date is not None else None
-
-    if exp_date is None or float(qty) <= 0.0:
-        return {
-            "raw_expiry": raw_expiry,
-            "expiry": expiry_display,
-            "days_until_expiry": days_until_expiry,
-            "is_expired": False,
-            "is_expiring_soon": False,
-            "expiry_status": "None",
-        }
-
-    is_expired = days_until_expiry < 0
-    is_expiring_soon = 0 <= days_until_expiry <= expiring_days
-    if is_expired:
-        expiry_status = "Expired"
-    elif is_expiring_soon:
-        expiry_status = "Expiring Soon"
-    else:
-        expiry_status = "Fresh"
-
-    return {
-        "raw_expiry": raw_expiry,
-        "expiry": expiry_display,
-        "days_until_expiry": days_until_expiry,
-        "is_expired": is_expired,
-        "is_expiring_soon": is_expiring_soon,
-        "expiry_status": expiry_status,
-    }
+from .utils import (
+    EXPIRING_SOON_DAYS,
+    to_local_date as _to_local_date,
+    compute_expiry_metadata as _compute_expiry_metadata,
+    classify_stock_status,
+    is_batch_expired,
+    convert_measurement_unit,
+)
 
 
 def _classify_prescriptive_output(p):
@@ -146,7 +92,7 @@ class LiveStockView(APIView):
             prod_stocks = ProductStock.objects.select_related('product__category', 'branch').prefetch_related('product__bom_ingredients__ingredient').filter(branch=user.branch)
             
         inventory_data, restock_queue, product_watch_data = [], [], []
-        kpis = {'in_stock': 0, 'low_stock': 0, 'critical': 0, 'expiring': 0}
+        kpis = {'in_stock': 0, 'high_stock': 0, 'low_stock': 0, 'critical': 0, 'expiring': 0, 'expired': 0}
         local_today = timezone.localdate()
 
         # Pre-fetch ConstraintParameters into fast O(1) lookup maps
@@ -162,22 +108,22 @@ class LiveStockView(APIView):
         for stock in stocks:
             qty, threshold, unit, cost = float(stock.quantity_available), float(stock.reorder_threshold), stock.ingredient.measurement_unit, float(stock.ingredient.cost_per_unit)
             
-            # Stock-level classification (independent of expiry window so low-stock status is never masked)
-            if qty <= 0.0:
-                status_flag = "Out of Stock"
+            # Unified non-overlapping stock-level classification (independent of expiry window)
+            status_flag = classify_stock_status(qty, threshold)
+            if status_flag in ("Out of Stock", "Critical"):
                 kpis['critical'] += 1
-            elif qty <= (threshold * 0.5):
-                status_flag = "Critical"
-                kpis['critical'] += 1
-            elif qty <= threshold:
-                status_flag = "Low Stock"
+            elif status_flag == "Low Stock":
                 kpis['low_stock'] += 1
+            elif status_flag == "High Stock":
+                kpis['high_stock'] += 1
+                kpis['in_stock'] += 1
             else:
-                status_flag = "In Stock"
                 kpis['in_stock'] += 1
 
             exp_meta = _compute_expiry_metadata(stock, qty, today=local_today)
-            if exp_meta['is_expiring_soon']:
+            if exp_meta['is_expired']:
+                kpis['expired'] += 1
+            elif exp_meta['is_expiring_soon']:
                 kpis['expiring'] += 1
 
             ing_category = stock.ingredient.get_category_name()
@@ -198,6 +144,7 @@ class LiveStockView(APIView):
                 "expiry": exp_meta["expiry"], 
                 "status": status_flag,
                 "is_critical_or_oos": is_crit_or_oos,
+                "is_high_stock": (status_flag == "High Stock"),
                 "expiry_status": exp_meta["expiry_status"],
                 "days_until_expiry": exp_meta["days_until_expiry"],
                 "is_expiring_soon": exp_meta["is_expiring_soon"],
@@ -207,14 +154,17 @@ class LiveStockView(APIView):
                 "min_order_quantity": float(cp.min_order_quantity) if cp else 5.0,
                 "max_order_quantity": float(cp.max_order_quantity) if cp else 25.0,
                 "production_limit": float(cp.production_limit) if cp else 20.0,
-                "capacity_limit": float(cp.capacity_limit) if cp else 30.0
+                "capacity_limit": float(cp.capacity_limit) if cp else 30.0,
+                "budget_limit": float(cp.budget_limit) if (cp and cp.budget_limit is not None) else None,
             })
 
         # 2. Process Products (Product Availability)
         pw_in_stock = 0
+        pw_high_stock = 0
         pw_low_stock = 0
         pw_critical = 0
         pw_expiring = 0
+        pw_expired = 0
         pw_total_units = Decimal('0.00')
 
         # In-memory map of ingredient stocks: (branch_id, ingredient_id) -> stock
@@ -242,7 +192,7 @@ class LiveStockView(APIView):
                         if not ing_stock or ing_stock.quantity_available <= Decimal('0.00'):
                             min_servings = 0
                             break
-                        if ing_stock.expiry_date and ing_stock.expiry_date <= now_time:
+                        if ing_stock.expiry_date and is_batch_expired(ing_stock.expiry_date, today=local_today, now=now_time):
                             min_servings = 0
                             break
                         req_converted = convert_to_ingredient_unit(bom.quantity_required, bom.measurement_unit, ing.measurement_unit)
@@ -261,29 +211,32 @@ class LiveStockView(APIView):
             threshold = float(p_stock.reorder_threshold)
             pw_total_units += Decimal(str(int(qty)))
 
-            if qty <= 0.0:
-                status_flag = "Out of Stock"
+            status_flag = classify_stock_status(qty, threshold)
+            if status_flag in ("Out of Stock", "Critical"):
                 pw_critical += 1
                 if is_satellite_branch and len(inventory_data) == 0:
                     kpis['critical'] += 1
-            elif qty <= (threshold * 0.5):
-                status_flag = "Critical"
-                pw_critical += 1
-                if is_satellite_branch and len(inventory_data) == 0:
-                    kpis['critical'] += 1
-            elif qty <= threshold:
-                status_flag = "Low Stock"
+            elif status_flag == "Low Stock":
                 pw_low_stock += 1
                 if is_satellite_branch and len(inventory_data) == 0:
                     kpis['low_stock'] += 1
+            elif status_flag == "High Stock":
+                pw_high_stock += 1
+                pw_in_stock += 1
+                if is_satellite_branch and len(inventory_data) == 0:
+                    kpis['high_stock'] += 1
+                    kpis['in_stock'] += 1
             else:
-                status_flag = "In Stock"
                 pw_in_stock += 1
                 if is_satellite_branch and len(inventory_data) == 0:
                     kpis['in_stock'] += 1
 
             prod_exp_meta = _compute_expiry_metadata(p_stock, qty, today=local_today)
-            if prod_exp_meta["is_expiring_soon"]:
+            if prod_exp_meta["is_expired"]:
+                pw_expired += 1
+                if is_satellite_branch and len(inventory_data) == 0:
+                    kpis['expired'] += 1
+            elif prod_exp_meta["is_expiring_soon"]:
                 pw_expiring += 1
                 if is_satellite_branch and len(inventory_data) == 0:
                     kpis['expiring'] += 1
@@ -307,6 +260,7 @@ class LiveStockView(APIView):
                 "expiry": prod_exp_meta["expiry"],
                 "status": status_flag,
                 "is_critical_or_oos": is_crit_or_oos,
+                "is_high_stock": (status_flag == "High Stock"),
                 "expiry_status": prod_exp_meta["expiry_status"],
                 "days_until_expiry": prod_exp_meta["days_until_expiry"],
                 "is_expiring_soon": prod_exp_meta["is_expiring_soon"],
@@ -318,7 +272,8 @@ class LiveStockView(APIView):
                 "min_order_quantity": float(cp.min_order_quantity) if cp else 5.0,
                 "max_order_quantity": float(cp.max_order_quantity) if cp else 25.0,
                 "production_limit": float(cp.production_limit) if cp else 20.0,
-                "capacity_limit": float(cp.capacity_limit) if cp else 30.0
+                "capacity_limit": float(cp.capacity_limit) if cp else 30.0,
+                "budget_limit": float(cp.budget_limit) if (cp and cp.budget_limit is not None) else None,
             })
 
         # Restock queue is strictly reserved for submitted RestockRequest records
@@ -326,17 +281,21 @@ class LiveStockView(APIView):
 
         product_kpis = {
             "in_stock": pw_in_stock,
+            "high_stock": pw_high_stock,
             "low_stock": pw_low_stock,
             "critical": pw_critical,
             "expiring": pw_expiring,
+            "expired": pw_expired,
             "total_units": int(pw_total_units)
         }
 
         if is_satellite_branch and len(inventory_data) == 0:
             kpis['in_stock'] = pw_in_stock
+            kpis['high_stock'] = pw_high_stock
             kpis['low_stock'] = pw_low_stock
             kpis['critical'] = pw_critical
             kpis['expiring'] = pw_expiring
+            kpis['expired'] = pw_expired
             kpis['total_units'] = int(pw_total_units)
 
         # 3. BOM Data
@@ -476,7 +435,7 @@ class LiveStockView(APIView):
         # 5. Fetch Actual AI Prescriptions
         target_branch_val = None
         is_all_owner_scope = is_owner and branch_filter == 'all'
-        active_statuses = ['Pending Review', 'Flagged - Needs Override']
+        active_statuses = ['Pending Review', 'Flagged - Needs Override', 'Constraint Conflict']
 
         if is_all_owner_scope:
             db_prescriptions_qs = PrescriptiveOutput.objects.select_related('branch', 'product', 'ingredient').filter(
@@ -569,7 +528,11 @@ class LiveStockView(APIView):
                 "recommended_date": rec_date,
                 "estimated_cost": cost_val,
                 "status": p.status,
-                "color": "danger" if "Flagged" in p.status else "warning"
+                "constraint_conflict": bool(getattr(p, 'constraint_conflict', False)),
+                "conflict_details": getattr(p, 'conflict_details', '') or '',
+                "generation_source": getattr(p, 'generation_source', 'gemini') or 'gemini',
+                "model_identifier": getattr(p, 'model_identifier', '') or '',
+                "color": "danger" if ("Flagged" in p.status or "Conflict" in p.status) else "warning"
             })
 
         # Prescriptive AI Evaluation Metrics (CCR, MAR, PBV/MAPE)
@@ -645,6 +608,38 @@ class LiveStockView(APIView):
             "name": c.category_name
         } for c in ProductCategory.objects.all().order_by('category_name')]
 
+        # Transfers Tracking List (Owner/Hub sees all or filtered; Satellite sees incoming to own branch)
+        transfers_qs = ProductTransfer.objects.select_related(
+            'product', 'source_branch', 'destination_branch', 'transferred_by', 'received_by'
+        ).order_by('-transfer_date')
+        if is_owner or is_hub_view:
+            if branch_filter not in ('all', '', None):
+                transfers_qs = transfers_qs.filter(Q(destination_branch_id=branch_filter) | Q(source_branch_id=branch_filter))
+        elif user.branch:
+            transfers_qs = transfers_qs.filter(destination_branch=user.branch)
+        else:
+            transfers_qs = transfers_qs.none()
+
+        transfers_list = [{
+            "id": t.transfer_ID,
+            "product_id": t.product.product_ID,
+            "product_name": t.product.product_name,
+            "source_branch": t.source_branch.name,
+            "source_branch_id": t.source_branch_id,
+            "destination_branch": t.destination_branch.name,
+            "destination_branch_id": t.destination_branch_id,
+            "quantity": float(t.quantity),
+            "received_quantity": float(t.received_quantity) if t.received_quantity is not None else None,
+            "status": t.status,
+            "transferred_by": t.transferred_by.name if t.transferred_by else "System",
+            "received_by": t.received_by.name if t.received_by else None,
+            "transfer_date": t.transfer_date.strftime('%Y-%m-%d %H:%M'),
+            "dispatched_at": t.dispatched_at.strftime('%Y-%m-%d %H:%M') if t.dispatched_at else None,
+            "received_at": t.received_at.strftime('%Y-%m-%d %H:%M') if t.received_at else None,
+            "notes": t.notes or "",
+            "rejection_reason": t.rejection_reason or "",
+        } for t in transfers_qs[:50]]
+
         return Response({
             "kpis": kpis, 
             "product_kpis": product_kpis,
@@ -655,6 +650,7 @@ class LiveStockView(APIView):
             "product_watch": product_watch_data, 
             "pending_restocks": pending_restocks,
             "restock_requests": pending_restocks,
+            "transfers": transfers_list,
             "ai_eval_metrics": ai_eval_metrics,
             "categories": categories_data,
             "is_satellite_branch": is_satellite_branch,
@@ -1221,10 +1217,14 @@ class ProduceProductView(APIView):
             if not boms:
                 return Response({"error": f"{product.product_name} has no Bill of Materials configured. Cannot produce."}, status=status.HTTP_400_BAD_REQUEST)
 
-            # First verify all ingredients are sufficient under lock before mutating
+            # First verify all ingredients are non-expired and sufficient under lock before mutating
             ingredient_stocks_to_update = []
+            local_today = timezone.localdate()
+            now_ts = timezone.now()
             for bom in boms:
-                qty_req = Decimal(str(bom.quantity_required))
+                qty_req = convert_to_ingredient_unit(
+                    bom.quantity_required, bom.measurement_unit, bom.ingredient.measurement_unit
+                )
                 qty_to_produce = Decimal(str(quantity))
                 total_deduction = qty_req * qty_to_produce
                 
@@ -1237,19 +1237,30 @@ class ProduceProductView(APIView):
                         quantity_available=Decimal('0.00'), reorder_threshold=Decimal('10.00'), total_cost=Decimal('0.00')
                     )
                     stock = IngredientStock.objects.select_for_update().get(pk=stock.pk)
+
+                if stock.expiry_date and is_batch_expired(stock.expiry_date, today=local_today, now=now_ts):
+                    return Response({
+                        "error": f"Expired ingredient '{bom.ingredient.ingredient_name}' at {branch.name} (Expired on {stock.expiry_date.strftime('%Y-%m-%d')}). Cannot use in kitchen production."
+                    }, status=status.HTTP_400_BAD_REQUEST)
                 
                 if stock.quantity_available < total_deduction:
                     return Response({
-                        "error": f"Insufficient {bom.ingredient.ingredient_name} at {branch.name}. Need {total_deduction} {bom.measurement_unit}, but only have {stock.quantity_available} {bom.measurement_unit}."
+                        "error": f"Insufficient {bom.ingredient.ingredient_name} at {branch.name}. Need {total_deduction} {bom.ingredient.measurement_unit}, but only have {stock.quantity_available} {bom.ingredient.measurement_unit}."
                     }, status=status.HTTP_400_BAD_REQUEST)
                 
                 ingredient_stocks_to_update.append((stock, bom, total_deduction))
 
-            # Apply ingredient deductions
+            # Apply ingredient deductions and compute exact BOM batch cost
+            batch_material_cost = Decimal('0.00')
             for stock, bom, total_deduction in ingredient_stocks_to_update:
                 if stock.quantity_available > 0 and stock.total_cost > 0:
                     cost_per_unit = stock.total_cost / stock.quantity_available
-                    stock.total_cost = max(Decimal('0.00'), stock.total_cost - (cost_per_unit * total_deduction))
+                else:
+                    cost_per_unit = Decimal(str(bom.ingredient.cost_per_unit or 0))
+                deducted_cost = (cost_per_unit * total_deduction).quantize(Decimal('0.01'))
+                batch_material_cost += deducted_cost
+                if stock.total_cost > 0:
+                    stock.total_cost = max(Decimal('0.00'), stock.total_cost - deducted_cost)
                 stock.quantity_available -= total_deduction
                 stock.save()
 
@@ -1274,6 +1285,7 @@ class ProduceProductView(APIView):
                 prod_stock = ProductStock.objects.select_for_update().get(pk=prod_stock.pk)
 
             prod_stock.quantity_available += Decimal(str(quantity))
+            prod_stock.total_cost = (prod_stock.total_cost or Decimal('0.00')) + batch_material_cost
             prod_stock.save()
 
             StockAdjustment.objects.create(
@@ -1844,7 +1856,12 @@ class ProcessRestockView(APIView):
                         destination_branch=req.destination_branch,
                         quantity=qty,
                         transferred_by=user,
-                        notes=f"Restock Request #{req.restock_ID} approved by {user.name or user.email}"
+                        notes=f"Restock Request #{req.restock_ID} approved by {user.name or user.email}",
+                        status='Received',
+                        received_quantity=qty,
+                        received_by=user,
+                        dispatched_at=now,
+                        received_at=now,
                     )
 
                     # 4. Create StockAdjustment records for destination audit trail
@@ -1952,7 +1969,7 @@ class ProductTransferView(APIView):
             )
 
         transfers = ProductTransfer.objects.select_related(
-            'product', 'source_branch', 'destination_branch', 'transferred_by'
+            'product', 'source_branch', 'destination_branch', 'transferred_by', 'received_by'
         ).order_by('-transfer_date')[:50]
 
         transfers_data = [{
@@ -1960,12 +1977,19 @@ class ProductTransferView(APIView):
             "product_id": t.product.product_ID,
             "product_name": t.product.product_name,
             "source_branch": t.source_branch.name,
+            "source_branch_id": t.source_branch_id,
             "destination_branch": t.destination_branch.name,
             "destination_branch_id": t.destination_branch.branch_ID,
             "quantity": float(t.quantity),
+            "received_quantity": float(t.received_quantity) if t.received_quantity is not None else None,
+            "status": t.status,
             "transferred_by": t.transferred_by.name if t.transferred_by else "System",
+            "received_by": t.received_by.name if t.received_by else None,
             "transfer_date": t.transfer_date.strftime('%Y-%m-%d %H:%M'),
-            "notes": t.notes or ""
+            "dispatched_at": t.dispatched_at.strftime('%Y-%m-%d %H:%M') if t.dispatched_at else None,
+            "received_at": t.received_at.strftime('%Y-%m-%d %H:%M') if t.received_at else None,
+            "notes": t.notes or "",
+            "rejection_reason": t.rejection_reason or "",
         } for t in transfers]
 
         branches = [{
@@ -2047,6 +2071,38 @@ class ProductTransferView(APIView):
         if not product:
             return Response({"error": "Selected product does not exist."}, status=status.HTTP_400_BAD_REQUEST)
 
+        raw_action = str(data.get('action') or data.get('status') or '').strip().lower()
+        now = timezone.now()
+
+        # Mode A: Create Pending Transfer (zero stock movement yet)
+        if raw_action in ('pending', 'create'):
+            transfer = ProductTransfer.objects.create(
+                product=product,
+                source_branch=source_branch,
+                destination_branch=dest_branch,
+                quantity=qty,
+                transferred_by=user,
+                notes=notes,
+                status='Pending',
+            )
+            AuditLog.objects.create(
+                user=user,
+                action="Product Transfer Created",
+                module="Inventory Management",
+                details=f"Created Pending Transfer #{transfer.transfer_ID}: {qty} x '{product.product_name}' ({source_branch.name} -> {dest_branch.name})."
+            )
+            src_cur = ProductStock.objects.filter(branch=source_branch, product=product).first()
+            return Response({
+                "message": f"Created Pending transfer #{transfer.transfer_ID} for {qty} units of '{product.product_name}' to {dest_branch.name}.",
+                "transfer_ID": transfer.transfer_ID,
+                "status": transfer.status,
+                "source_branch": source_branch.name,
+                "destination_branch": dest_branch.name,
+                "product_name": product.product_name,
+                "quantity": float(qty),
+                "source_available": float(src_cur.quantity_available) if src_cur else 0.0,
+            }, status=status.HTTP_200_OK)
+
         # Concurrency Lock & Stock Check on Source Branch
         source_stock = ProductStock.objects.select_for_update().filter(
             branch=source_branch, product=product
@@ -2059,11 +2115,59 @@ class ProductTransferView(APIView):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
+        # Compute exact unit cost snapshot from Hub stock or BOM so destination carries accurate cost basis
+        if source_stock.quantity_available > 0 and source_stock.total_cost > 0:
+            unit_transfer_cost = source_stock.total_cost / source_stock.quantity_available
+            transferred_cost = (unit_transfer_cost * qty).quantize(Decimal('0.01'))
+            source_stock.total_cost = max(Decimal('0.00'), source_stock.total_cost - transferred_cost)
+        else:
+            unit_bom_cost = sum(
+                convert_to_ingredient_unit(b.quantity_required, b.measurement_unit, b.ingredient.measurement_unit) * Decimal(str(b.ingredient.cost_per_unit or 0))
+                for b in product.bom_ingredients.select_related('ingredient').all()
+            )
+            transferred_cost = (unit_bom_cost * qty).quantize(Decimal('0.01'))
+
         # Deduct from Source
         source_stock.quantity_available -= qty
         source_stock.save()
 
-        # Add to Destination
+        # Mode B: Two-step Dispatch (deducts Hub -> stock is In-Transit; destination NOT updated until Confirm Receipt)
+        if raw_action in ('dispatch', 'dispatched'):
+            transfer = ProductTransfer.objects.create(
+                product=product,
+                source_branch=source_branch,
+                destination_branch=dest_branch,
+                quantity=qty,
+                transferred_by=user,
+                notes=notes,
+                status='Dispatched',
+                dispatched_at=now,
+            )
+            StockAdjustment.objects.create(
+                user=user,
+                product_inventory=source_stock,
+                adjustment_type='Transfer-Out',
+                quantity_change=-qty,
+                reason=f"Dispatched Transfer #{transfer.transfer_ID} to {dest_branch.name} (In-Transit). {notes}".strip()
+            )
+            AuditLog.objects.create(
+                user=user,
+                action="Product Transfer Dispatched",
+                module="Inventory Management",
+                details=f"Dispatched {qty} units of '{product.product_name}' from {source_branch.name} to {dest_branch.name} (Transfer #{transfer.transfer_ID}, In-Transit)."
+            )
+            return Response({
+                "message": f"Dispatched {qty} units of '{product.product_name}' from {source_branch.name} to {dest_branch.name} (In-Transit awaiting receipt).",
+                "transfer_ID": transfer.transfer_ID,
+                "status": transfer.status,
+                "source_branch": source_branch.name,
+                "destination_branch": dest_branch.name,
+                "product_name": product.product_name,
+                "quantity": float(qty),
+                "source_available": float(source_stock.quantity_available),
+            }, status=status.HTTP_200_OK)
+
+        # Mode C (Default/Immediate): Deduct Source & Add to Destination as Received
         dest_stock, _ = ProductStock.objects.select_for_update().get_or_create(
             branch=dest_branch,
             product=product,
@@ -2074,6 +2178,7 @@ class ProductTransferView(APIView):
             }
         )
         dest_stock.quantity_available += qty
+        dest_stock.total_cost = (dest_stock.total_cost or Decimal('0.00')) + transferred_cost
         dest_stock.save()
 
         # Create ProductTransfer record
@@ -2083,7 +2188,12 @@ class ProductTransferView(APIView):
             destination_branch=dest_branch,
             quantity=qty,
             transferred_by=user,
-            notes=notes
+            notes=notes,
+            status='Received',
+            received_quantity=qty,
+            received_by=user,
+            dispatched_at=now,
+            received_at=now,
         )
 
         # Create Stock Adjustment records for audit trail
@@ -2113,6 +2223,7 @@ class ProductTransferView(APIView):
         return Response({
             "message": f"Successfully transferred {qty} units of '{product.product_name}' from {source_branch.name} to {dest_branch.name}.",
             "transfer_ID": transfer.transfer_ID,
+            "status": transfer.status,
             "source_branch": source_branch.name,
             "destination_branch": dest_branch.name,
             "product_name": product.product_name,
@@ -2120,6 +2231,249 @@ class ProductTransferView(APIView):
             "source_available": float(source_stock.quantity_available),
             "dest_available": float(dest_stock.quantity_available)
         }, status=status.HTTP_200_OK)
+
+
+class ProductTransferActionView(APIView):
+    """
+    Executes atomic ProductTransfer lifecycle transitions:
+    - 'dispatch': Pending -> Dispatched (Owner / Ibaan Hub Manager; deducts Hub)
+    - 'receive': Dispatched -> Received / Incomplete (Destination Branch Manager or Owner; credits received_quantity)
+    - 'reject': Pending or Dispatched -> Rejected (requires rejection_reason; optional return_to_hub for Dispatched)
+    """
+    permission_classes = [IsAuthenticated]
+
+    @db_transaction.atomic
+    def post(self, request, transfer_id):
+        user = request.user
+        role = getattr(user, 'role', '') or ''
+        is_owner = bool(role in ['Business Owner', 'System Administrator', 'Admin', 'ADMIN'] or user.is_superuser)
+        is_hub_mgr = bool(role == 'Branch Manager' and getattr(user, 'branch', None) and user.branch.main_hub)
+
+        transfer = ProductTransfer.objects.select_for_update().select_related(
+            'product', 'source_branch', 'destination_branch'
+        ).filter(transfer_ID=transfer_id).first()
+        if not transfer:
+            return Response({"error": "Transfer record not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        data = request.data or {}
+        action = str(data.get('action') or '').strip().lower()
+        if action not in ('dispatch', 'receive', 'reject'):
+            return Response({"error": "Invalid transfer action. Must be 'dispatch', 'receive', or 'reject'."}, status=status.HTTP_400_BAD_REQUEST)
+
+        now = timezone.now()
+
+        if action == 'dispatch':
+            if not (is_owner or is_hub_mgr):
+                return Response({"error": "Only the Business Owner or Ibaan Main Hub Manager can dispatch pending transfers."}, status=status.HTTP_403_FORBIDDEN)
+            if transfer.status != 'Pending':
+                return Response({"error": f"Cannot dispatch transfer #{transfer.transfer_ID} because current status is '{transfer.status}'."}, status=status.HTTP_400_BAD_REQUEST)
+
+            src_stock = ProductStock.objects.select_for_update().filter(branch=transfer.source_branch, product=transfer.product).first()
+            if not src_stock or src_stock.quantity_available < transfer.quantity:
+                avail = float(src_stock.quantity_available) if src_stock else 0.0
+                return Response({"error": f"Insufficient stock at {transfer.source_branch.name}. Available: {avail}, Required: {float(transfer.quantity)}."}, status=status.HTTP_400_BAD_REQUEST)
+
+            if src_stock.quantity_available > 0 and src_stock.total_cost > 0:
+                unit_c = src_stock.total_cost / src_stock.quantity_available
+                src_stock.total_cost = max(Decimal('0.00'), src_stock.total_cost - (unit_c * transfer.quantity).quantize(Decimal('0.01')))
+            src_stock.quantity_available -= transfer.quantity
+            src_stock.save()
+
+            transfer.status = 'Dispatched'
+            transfer.dispatched_at = now
+            transfer.save()
+
+            StockAdjustment.objects.create(
+                user=user,
+                product_inventory=src_stock,
+                adjustment_type='Transfer-Out',
+                quantity_change=-transfer.quantity,
+                reason=f"Dispatched Pending Transfer #{transfer.transfer_ID} to {transfer.destination_branch.name}."
+            )
+            AuditLog.objects.create(
+                user=user,
+                action="Product Transfer Dispatched",
+                module="Inventory Management",
+                details=f"Dispatched Transfer #{transfer.transfer_ID}: {transfer.quantity} x '{transfer.product.product_name}' from {transfer.source_branch.name} to {transfer.destination_branch.name}."
+            )
+            return Response({
+                "message": f"Transfer #{transfer.transfer_ID} dispatched and marked In-Transit.",
+                "transfer_ID": transfer.transfer_ID,
+                "status": transfer.status,
+                "source_available": float(src_stock.quantity_available),
+            }, status=status.HTTP_200_OK)
+
+        elif action == 'receive':
+            is_dest_mgr = bool(role == 'Branch Manager' and user.branch_id == transfer.destination_branch_id)
+            if not (is_owner or is_dest_mgr):
+                return Response({"error": "Only the destination Branch Manager or Business Owner can confirm transfer receipt."}, status=status.HTTP_403_FORBIDDEN)
+            if transfer.status != 'Dispatched':
+                return Response({"error": f"Transfer #{transfer.transfer_ID} cannot be received from status '{transfer.status}'. It must be Dispatched first."}, status=status.HTTP_400_BAD_REQUEST)
+
+            raw_recv = data.get('received_quantity', transfer.quantity)
+            try:
+                recv_qty = Decimal(str(raw_recv))
+            except Exception:
+                return Response({"error": "Invalid received_quantity."}, status=status.HTTP_400_BAD_REQUEST)
+
+            if recv_qty <= Decimal('0.00') or recv_qty > transfer.quantity:
+                return Response({"error": f"received_quantity must be > 0 and <= dispatched quantity ({float(transfer.quantity)})."}, status=status.HTTP_400_BAD_REQUEST)
+
+            notes_in = str(data.get('notes') or '').strip()
+            is_incomplete = recv_qty < transfer.quantity
+            if is_incomplete and not notes_in:
+                return Response({"error": "Discrepancy notes are required when received_quantity is less than dispatched quantity."}, status=status.HTTP_400_BAD_REQUEST)
+
+            dest_stock, _ = ProductStock.objects.select_for_update().get_or_create(
+                branch=transfer.destination_branch,
+                product=transfer.product,
+                defaults={'quantity_available': Decimal('0.00'), 'reorder_threshold': Decimal('5.00'), 'total_cost': Decimal('0.00')}
+            )
+            unit_bom_cost = sum(
+                convert_to_ingredient_unit(b.quantity_required, b.measurement_unit, b.ingredient.measurement_unit) * Decimal(str(b.ingredient.cost_per_unit or 0))
+                for b in transfer.product.bom_ingredients.select_related('ingredient').all()
+            )
+            if unit_bom_cost <= Decimal('0.00'):
+                unit_bom_cost = transfer.product.price * Decimal('0.35')
+
+            dest_stock.quantity_available += recv_qty
+            dest_stock.total_cost = (dest_stock.total_cost or Decimal('0.00')) + (unit_bom_cost * recv_qty).quantize(Decimal('0.01'))
+            dest_stock.save()
+
+            transfer.received_quantity = recv_qty
+            transfer.received_by = user
+            transfer.received_at = now
+            transfer.status = 'Incomplete' if is_incomplete else 'Received'
+            if notes_in:
+                transfer.notes = f"{transfer.notes} | Receipt: {notes_in}".strip(' |')
+            transfer.save()
+
+            StockAdjustment.objects.create(
+                user=user,
+                product_inventory=dest_stock,
+                adjustment_type='Transfer-In',
+                quantity_change=recv_qty,
+                reason=f"Transfer #{transfer.transfer_ID} {transfer.status} at {transfer.destination_branch.name} ({recv_qty}/{transfer.quantity}). {notes_in}".strip()
+            )
+            if is_incomplete:
+                variance = transfer.quantity - recv_qty
+                StockAdjustment.objects.create(
+                    user=user,
+                    product_inventory=dest_stock,
+                    adjustment_type='Transfer Discrepancy',
+                    quantity_change=-variance,
+                    reason=f"Transfer #{transfer.transfer_ID} shortage: {variance} missing unit(s). {notes_in}"
+                )
+
+            AuditLog.objects.create(
+                user=user,
+                action=f"Transfer {transfer.status}",
+                module="Inventory Management",
+                details=f"{transfer.destination_branch.name} marked Transfer #{transfer.transfer_ID} ({transfer.product.product_name}) as {transfer.status}: received {recv_qty}/{transfer.quantity}. {notes_in}".strip()
+            )
+            return Response({
+                "message": f"Transfer #{transfer.transfer_ID} marked {transfer.status} ({float(recv_qty)}/{float(transfer.quantity)} units added).",
+                "transfer_ID": transfer.transfer_ID,
+                "status": transfer.status,
+                "received_quantity": float(recv_qty),
+                "dest_available": float(dest_stock.quantity_available),
+            }, status=status.HTTP_200_OK)
+
+        else:  # reject
+            is_dest_mgr = bool(role == 'Branch Manager' and user.branch_id == transfer.destination_branch_id)
+            if not (is_owner or is_hub_mgr or is_dest_mgr):
+                return Response({"error": "Access Denied: You are not authorized to reject this transfer."}, status=status.HTTP_403_FORBIDDEN)
+            if transfer.status not in ('Pending', 'Dispatched'):
+                return Response({"error": f"Cannot reject transfer #{transfer.transfer_ID} from status '{transfer.status}'."}, status=status.HTTP_400_BAD_REQUEST)
+
+            rej_reason = str(data.get('rejection_reason') or '').strip()
+            if not rej_reason:
+                return Response({"error": "A non-empty rejection_reason is required to reject a transfer."}, status=status.HTTP_400_BAD_REQUEST)
+
+            prev_status = transfer.status
+            raw_ret = data.get('return_to_hub', True)
+            return_to_hub = raw_ret if isinstance(raw_ret, bool) else str(raw_ret).strip().lower() in ('true', '1', 'yes', 'on')
+
+            if prev_status == 'Dispatched':
+                src_stock, _ = ProductStock.objects.select_for_update().get_or_create(
+                    branch=transfer.source_branch,
+                    product=transfer.product,
+                    defaults={'quantity_available': Decimal('0.00'), 'reorder_threshold': Decimal('5.00'), 'total_cost': Decimal('0.00')}
+                )
+                if return_to_hub:
+                    src_stock.quantity_available += transfer.quantity
+                    src_stock.save()
+                    StockAdjustment.objects.create(
+                        user=user,
+                        product_inventory=src_stock,
+                        adjustment_type='Transfer Return',
+                        quantity_change=transfer.quantity,
+                        reason=f"Transfer #{transfer.transfer_ID} rejected & returned to {transfer.source_branch.name}: {rej_reason}"
+                    )
+                else:
+                    StockAdjustment.objects.create(
+                        user=user,
+                        product_inventory=src_stock,
+                        adjustment_type='Transit Spoilage/Loss',
+                        quantity_change=Decimal('0.00'),
+                        reason=f"Dispatched Transfer #{transfer.transfer_ID} rejected without return ({transfer.quantity} units lost/damaged): {rej_reason}"
+                    )
+
+            transfer.status = 'Rejected'
+            transfer.rejection_reason = rej_reason
+            transfer.received_by = user
+            transfer.received_at = now
+            transfer.save()
+
+            AuditLog.objects.create(
+                user=user,
+                action="Transfer Rejected",
+                module="Inventory Management",
+                details=f"Rejected Transfer #{transfer.transfer_ID} (was {prev_status}, return_to_hub={return_to_hub if prev_status == 'Dispatched' else 'N/A'}): {rej_reason}"
+            )
+            return Response({
+                "message": f"Transfer #{transfer.transfer_ID} rejected.",
+                "transfer_ID": transfer.transfer_ID,
+                "status": transfer.status,
+                "rejection_reason": transfer.rejection_reason,
+            }, status=status.HTTP_200_OK)
+
+
+class IncomingTransferListView(APIView):
+    """Returns transfers relevant to the current user's branch (or all for Owner/Main Hub)."""
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        user = request.user
+        role = getattr(user, 'role', '') or ''
+        is_owner = bool(role in ['Business Owner', 'System Administrator', 'Admin', 'ADMIN'] or user.is_superuser)
+        is_hub_mgr = bool(role == 'Branch Manager' and getattr(user, 'branch', None) and user.branch.main_hub)
+
+        qs = ProductTransfer.objects.select_related(
+            'product', 'source_branch', 'destination_branch', 'transferred_by', 'received_by'
+        ).order_by('-transfer_date')
+        if is_owner or is_hub_mgr:
+            pass
+        elif user.branch:
+            qs = qs.filter(destination_branch=user.branch)
+        else:
+            return Response({"transfers": []}, status=status.HTTP_200_OK)
+
+        transfers_data = [{
+            "id": t.transfer_ID,
+            "product_id": t.product.product_ID,
+            "product_name": t.product.product_name,
+            "source_branch": t.source_branch.name,
+            "destination_branch": t.destination_branch.name,
+            "destination_branch_id": t.destination_branch_id,
+            "quantity": float(t.quantity),
+            "received_quantity": float(t.received_quantity) if t.received_quantity is not None else None,
+            "status": t.status,
+            "transfer_date": t.transfer_date.strftime('%Y-%m-%d %H:%M'),
+            "notes": t.notes or "",
+            "rejection_reason": t.rejection_reason or "",
+        } for t in qs[:50]]
+        return Response({"transfers": transfers_data}, status=status.HTTP_200_OK)
 
 
 class BranchProductAssignmentView(APIView):
@@ -2700,7 +3054,7 @@ class UpdateConstraintParameterView(APIView):
         constraint_keys = (
             'reorder_threshold', 'threshold', 'lead_time_days',
             'min_order_quantity', 'max_order_quantity',
-            'production_limit', 'capacity_limit'
+            'production_limit', 'capacity_limit', 'budget_limit'
         )
         if not any(k in data and data.get(k) not in (None, '') for k in constraint_keys):
             return Response({"error": "At least one constraint field or reorder_threshold must be provided."}, status=status.HTTP_400_BAD_REQUEST)
@@ -2745,6 +3099,18 @@ class UpdateConstraintParameterView(APIView):
                 capacity_limit = Decimal(existing_cp.capacity_limit) if existing_cp else Decimal('30.00')
             else:
                 capacity_limit = self._parse_decimal(raw_cap, 'capacity_limit')
+
+            if 'budget_limit' in data:
+                raw_budget = data.get('budget_limit')
+                if raw_budget in (None, '', 'null'):
+                    budget_limit = None
+                else:
+                    budget_limit = self._parse_decimal(raw_budget, 'budget_limit')
+                    if budget_limit < Decimal('0.00') or budget_limit > Decimal('999999999.99'):
+                        raise ValueError("budget_limit must be non-negative.")
+                    budget_limit = budget_limit.quantize(Decimal('0.01'))
+            else:
+                budget_limit = existing_cp.budget_limit if existing_cp else None
         except ValueError as ve:
             return Response({"error": str(ve)}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -2791,6 +3157,7 @@ class UpdateConstraintParameterView(APIView):
                 'max_order_quantity': max_order_q,
                 'production_limit': prod_limit_q,
                 'capacity_limit': cap_limit_q,
+                'budget_limit': budget_limit,
             }
         )
 
@@ -2824,5 +3191,6 @@ class UpdateConstraintParameterView(APIView):
             "max_order_quantity": float(cp.max_order_quantity),
             "production_limit": float(cp.production_limit),
             "capacity_limit": float(cp.capacity_limit),
+            "budget_limit": float(cp.budget_limit) if cp.budget_limit is not None else None,
             "latest_update": cp.latest_update.isoformat() if cp.latest_update else None,
         }, status=status.HTTP_200_OK)

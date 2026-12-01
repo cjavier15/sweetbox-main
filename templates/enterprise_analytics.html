@@ -50,10 +50,10 @@
                     <div class="sb-kpi-icon"><i class="fas fa-scale-balanced"></i></div>
                     <span class="kpi-trend trend-up" id="kpi-margin-pct-badge">0.0% Margin</span>
                 </div>
-                <div class="sb-kpi-label">Gross Margin (BOM)</div>
+                <div class="sb-kpi-label" title="Revenue minus BOM Material COGS (excludes direct labor & overhead)">Material Gross Margin <i class="fas fa-circle-info small text-muted ms-1" title="Estimated material margin based on immutable historical BOM ingredient cost snapshots (excludes labor & overhead)"></i></div>
                 <div class="sb-kpi-value tabular-nums my-1" id="kpi-gross-margin">₱0.00</div>
             </div>
-            <div class="sb-kpi-subtext mt-2" id="kpi-cogs-subtext">BOM COGS: ₱0.00</div>
+            <div class="sb-kpi-subtext mt-2" id="kpi-cogs-subtext">BOM Material COGS: ₱0.00</div>
             <div class="d-none" hidden aria-hidden="true">
                 <span id="kpi-transactions" class="d-none">0</span>
                 <span id="kpi-txn-trend" class="d-none">+0.0%</span>
@@ -67,10 +67,10 @@
                     <div class="sb-kpi-icon"><i class="fas fa-arrows-rotate"></i></div>
                     <span class="kpi-trend trend-up" id="kpi-gmroi-badge">GMROI: 0.0</span>
                 </div>
-                <div class="sb-kpi-label">Inventory Turnover</div>
+                <div class="sb-kpi-label" title="Computed using BOM Cost-Basis Period Average Inventory = (Opening + Closing) / 2">Inventory Turnover</div>
                 <div class="sb-kpi-value tabular-nums my-1" id="kpi-turnover">0.0x</div>
             </div>
-            <div class="sb-kpi-subtext mt-2" id="kpi-inv-val-subtext">Inventory Value: ₱0.00</div>
+            <div class="sb-kpi-subtext mt-2" id="kpi-inv-val-subtext">Cost-Basis Inv: ₱0.00</div>
             <div class="d-none" hidden aria-hidden="true">
                 <span id="kpi-gmroi" class="d-none">GMROI: 0.0</span>
             </div>
@@ -154,10 +154,10 @@
                         <tr>
                             <th>Branch</th>
                             <th class="text-end">Revenue</th>
-                            <th class="text-end">BOM COGS</th>
-                            <th class="text-end">Gross Margin</th>
+                            <th class="text-end">BOM Material COGS</th>
+                            <th class="text-end">Material Margin</th>
                             <th class="text-end">Margin %</th>
-                            <th class="text-end">Inv. Value</th>
+                            <th class="text-end">Cost Inv. Value</th>
                             <th class="text-center">Turnover</th>
                             <th class="text-center">GMROI</th>
                             <th class="text-center">Depleted Stockouts</th>
@@ -199,6 +199,7 @@
                     <h6 class="fw-bold text-espresso mb-0 d-flex align-items-center gap-2">
                         <i class="fas fa-layer-group" style="color: var(--accent-primary);"></i> Deterministic Product Classification Matrix
                     </h6>
+                    <div class="small text-muted mt-1" id="classification-scope-note">Tiered by Period Sales Volume &amp; Event-Lift Surge (≥1.25x baseline &amp; ≥3 event units)</div>
                 </div>
                 <!-- Tier Summary Counters -->
                 <div class="d-flex flex-wrap align-items-center gap-2" id="tier-counter-badges">
@@ -228,7 +229,7 @@
                         Standard (11-49)
                     </button>
                     <button type="button" class="btn btn-sm filter-btn filter-tier-btn" data-tier="Seasonal" onclick="filterProductsByTier('Seasonal', this)">
-                        Seasonal
+                        Seasonal (≥1.25x Lift)
                     </button>
                     <button type="button" class="btn btn-sm filter-btn filter-tier-btn" data-tier="Slow-Moving" onclick="filterProductsByTier('Slow-Moving', this)">
                         Slow-Moving (≤10)
@@ -248,8 +249,8 @@
                             <th>Category</th>
                             <th class="text-end">Units</th>
                             <th class="text-end">Revenue</th>
-                            <th class="text-end">BOM COGS</th>
-                            <th class="text-end">Gross Margin (%)</th>
+                            <th class="text-end">BOM Material COGS</th>
+                            <th class="text-end">Material Margin (%)</th>
                             <th class="text-center">Classification</th>
                             <th>Prescribed Action</th>
                         </tr>
@@ -379,7 +380,7 @@
         <div class="card shadow-sm border">
             <div class="card-body p-4 d-flex justify-content-between align-items-center flex-wrap gap-3">
                 <div>
-                    <h5 class="fw-bold mb-0 text-dark"><i class="fas fa-server me-2" style="color: var(--text-secondary);"></i> System Maintenance & ETL</h5>
+                    <h5 class="fw-bold mb-0 text-espresso"><i class="fas fa-server me-2" style="color: var(--text-secondary);"></i> System Maintenance & ETL</h5>
                 </div>
                 <div>
                     <button class="btn btn-sb-neutral fw-semibold px-4 py-2" onclick="runETLPipeline()" id="btn-etl">Execute ETL Pipeline</button>
@@ -616,7 +617,7 @@
                 elGMPct.classList.add(Number(gmPct) >= 50 ? 'trend-up' : 'trend-down');
             }
             const elCogsSub = document.getElementById('kpi-cogs-subtext');
-            if (elCogsSub) elCogsSub.innerText = `BOM COGS: ₱${cogsVal.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}`;
+            if (elCogsSub) elCogsSub.innerText = `BOM Material COGS: ₱${cogsVal.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}`;
 
             // Backward compatibility for hidden transaction counters
             const elTxns = document.getElementById('kpi-transactions');
@@ -627,8 +628,13 @@
             if (elTurnover) elTurnover.innerText = `${sc.turnover || 0}x`;
             const elGmroiBadge = document.getElementById('kpi-gmroi-badge');
             if (elGmroiBadge) elGmroiBadge.innerText = `GMROI: ${sc.gmroi || 0}`;
+            const inTransitVal = Number(sc.in_transit_inventory_value || 0);
             const elInvSub = document.getElementById('kpi-inv-val-subtext');
-            if (elInvSub) elInvSub.innerText = `Inventory Value: ₱${invVal.toLocaleString(undefined, {maximumFractionDigits: 0})}`;
+            if (elInvSub) {
+                elInvSub.innerText = inTransitVal > 0
+                    ? `Avg Cost Inv: ₱${invVal.toLocaleString(undefined, {maximumFractionDigits: 0})} (+₱${inTransitVal.toLocaleString(undefined, {maximumFractionDigits: 0})} In-Transit)`
+                    : `Avg Cost Inv: ₱${invVal.toLocaleString(undefined, {maximumFractionDigits: 0})}`;
+            }
             const elGmroi = document.getElementById('kpi-gmroi');
             if (elGmroi) elGmroi.innerText = `GMROI: ${sc.gmroi || 0}`;
 
@@ -887,7 +893,7 @@
                 </div>
                 <div class="sb-progress-track"><div class="sb-progress-fill" style="width: ${width}%"></div></div>
                 <div class="d-flex justify-content-between align-items-center small text-muted mt-1 px-1">
-                    <span class="cursor-pointer text-muted-warm" role="button" onclick="openEditTargetsModal(${branchId})" title="Click to edit target">Target: ₱${Number(targetVal).toLocaleString()}</span>
+                    <span class="cursor-pointer text-muted-warm" role="button" onclick="openEditTargetsModal(${branchId})" title="Click to edit base monthly quota">Target${b.period_days && b.period_days !== 30 ? ` (${b.period_days}d scaled)` : ''}: ₱${Number(targetVal).toLocaleString()}</span>
                     <span>Gap: ${b.actual >= targetVal ? '+₱' + (b.actual - targetVal).toLocaleString(undefined, {maximumFractionDigits:0}) : '-₱' + (targetVal - b.actual).toLocaleString(undefined, {maximumFractionDigits:0})}</span>
                 </div>
             </div>`;
@@ -1358,7 +1364,7 @@
                     : (e.impact_level === 'Medium' ? '<span class="badge badge-sb-warning">Medium</span>' : '<span class="badge badge-sb-success">Low</span>');
                 return `
                 <tr>
-                    <td class="fw-bold text-dark ps-3">${e.name}</td>
+                    <td class="fw-bold text-espresso ps-3">${e.name}</td>
                     <td><span class="badge badge-sb-neutral">${e.variable_type}</span></td>
                     <td>${impactBadge}</td>
                     <td class="small text-muted">${e.start_date} to ${e.end_date}</td>

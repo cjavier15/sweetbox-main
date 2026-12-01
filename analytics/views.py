@@ -30,12 +30,40 @@ class ProcessPrescriptionView(APIView):
     
     @db_transaction.atomic
     def post(self, request, output_id):
+        user = request.user
+        role = getattr(user, 'role', '') or ''
+        is_owner = (role in ['Business Owner', 'Admin', 'System Administrator'] or user.is_superuser)
+        is_manager = (role == 'Branch Manager')
+        if not (is_owner or is_manager):
+            return Response(
+                {"error": "Access denied: Staff members cannot approve or override AI prescriptions."},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
         action = request.data.get('action') # 'Approve' or 'Override'
-        reason = request.data.get('override_reason', '')
+        reason = str(request.data.get('override_reason', '') or '').strip()
         new_quantity = request.data.get('new_quantity')
+        if action not in ('Approve', 'Override'):
+            return Response({"error": "Invalid action. Must be 'Approve' or 'Override'."}, status=status.HTTP_400_BAD_REQUEST)
         
         try:
             prescription = PrescriptiveOutput.objects.select_for_update().get(prescriptive_output_ID=output_id)
+
+            if is_manager and not is_owner:
+                if not user.branch_id or prescription.branch_id != user.branch_id:
+                    return Response(
+                        {"error": "Access denied: Branch Managers can only review prescriptions for their assigned branch."},
+                        status=status.HTTP_403_FORBIDDEN
+                    )
+
+            if action == 'Approve' and (getattr(prescription, 'constraint_conflict', False) or prescription.status == 'Constraint Conflict'):
+                return Response(
+                    {"error": f"Cannot approve conflicting directive: {prescription.conflict_details or 'Resolve constraint conflict or use Override.'}"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            if prescription.original_recommended_quantity is None and prescription.recommended_quantity is not None:
+                prescription.original_recommended_quantity = prescription.recommended_quantity
             
             if action == 'Override':
                 if not reason:
@@ -45,6 +73,8 @@ class ProcessPrescriptionView(APIView):
                 if new_quantity is not None and str(new_quantity).strip() != '':
                     try:
                         parsed_new_qty = Decimal(str(new_quantity))
+                        if parsed_new_qty < Decimal('0.00'):
+                            return Response({"error": "Revised quantity cannot be negative."}, status=400)
                         old_qty_str = f"{old_qty:.2f}" if old_qty is not None else "0.00"
                         prescription.override_reason = f"[AI Qty: {old_qty_str} -> Manager Qty: {parsed_new_qty:.2f}] {reason}"
                         prescription.recommended_quantity = parsed_new_qty
@@ -52,6 +82,7 @@ class ProcessPrescriptionView(APIView):
                         prescription.override_reason = reason
                 else:
                     prescription.override_reason = reason
+                prescription.constraint_conflict = False
                 prescription.status = 'Overridden'
                 
                 AuditLog.objects.create(
@@ -70,7 +101,9 @@ class ProcessPrescriptionView(APIView):
                     module="Analytics", 
                     details=f"Approved AI prescription ID {output_id} ({prescription.output_type})."
                 )
-                
+
+            prescription.reviewed_by = request.user
+            prescription.reviewed_at = timezone.now()
             prescription.save()
 
             user = request.user
@@ -209,20 +242,37 @@ class RestockDirectiveView(APIView):
             branches = Branch.objects.all().order_by('branch_ID')
             all_outputs = []
             branches_with_prescriptions = 0
+            any_fallback = False
             for b in branches:
                 try:
                     res = generate_restock_directive(b)
+                    if res.get('fallback_used') or res.get('fallback'):
+                        any_fallback = True
                     if res.get('status') == 'generated':
                         all_outputs.extend(res.get('outputs', []))
                         branches_with_prescriptions += 1
                 except Exception:
-                    continue
-                    
+                    any_fallback = True
+                    try:
+                        from analytics.services import _generate_rule_based_prescriptions
+                        low_s = list(IngredientStock.objects.filter(branch=b, quantity_available__lte=F('reorder_threshold'))[:5])
+                        if low_s:
+                            fb = _generate_rule_based_prescriptions(b, low_s)
+                            all_outputs.extend(fb.get('outputs', []))
+                            branches_with_prescriptions += 1
+                    except Exception:
+                        continue
+
             return Response({
                 "status": "generated",
-                "message": f"AI Analysis complete across all {branches.count()} branches. Generated {len(all_outputs)} prescription(s) across {branches_with_prescriptions} branch(es).",
+                "message": (
+                    f"Deterministic fallback complete across {branches.count()} branches (Gemini unavailable). Generated {len(all_outputs)} prescription(s) across {branches_with_prescriptions} branch(es)."
+                    if any_fallback
+                    else f"AI Analysis complete across all {branches.count()} branches. Generated {len(all_outputs)} prescription(s) across {branches_with_prescriptions} branch(es)."
+                ),
                 "outputs": all_outputs,
-                "branches_analyzed": branches.count()
+                "branches_analyzed": branches.count(),
+                "fallback_used": any_fallback,
             }, status=status.HTTP_200_OK)
 
         # Case 2: Specific branch requested
@@ -245,12 +295,23 @@ class RestockDirectiveView(APIView):
         else:
             return Response({"error": "Please provide a branch_id in the request body."}, status=status.HTTP_400_BAD_REQUEST)
 
-        # Trigger AI Pipeline for single branch
+        # Trigger AI Pipeline for single branch (auto-fallback cleanly on timeout/API failure)
         try:
             result = generate_restock_directive(branch)
+            if isinstance(result, dict) and 'fallback_used' not in result:
+                result['fallback_used'] = bool(result.get('fallback', False))
             return Response(result, status=status.HTTP_200_OK)
-        except Exception as e:
-            return Response({"error": f"AI Generation Failed: {str(e)}"}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        except Exception:
+            try:
+                from analytics.services import _generate_rule_based_prescriptions
+                low_s = list(IngredientStock.objects.filter(branch=branch, quantity_available__lte=F('reorder_threshold'))[:6])
+                if low_s:
+                    fb = _generate_rule_based_prescriptions(branch, low_s)
+                    fb['fallback_used'] = True
+                    return Response(fb, status=status.HTTP_200_OK)
+                return Response({"status": "optimal", "outputs": [], "fallback_used": True, "message": "Deterministic fallback completed: all stock levels optimal."}, status=status.HTTP_200_OK)
+            except Exception as e2:
+                return Response({"error": f"AI Generation Failed: {str(e2)}"}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
 from django.db.models import Sum, Count, F, DateField
 from django.db.models.functions import Cast
@@ -468,61 +529,122 @@ class EnterpriseDashboardDataView(APIView):
         else:
             txn_trend = 100.0 if curr_txns > 0 else 0.0
 
-        # Exact Period BOM COGS & Gross Margin
+        # Exact Period BOM Material COGS (immutable unit_cogs snapshot, fallback to live BOM only when snapshot == 0)
+        def get_item_unit_cogs(item_obj):
+            snap = getattr(item_obj, 'unit_cogs', None)
+            if snap is not None and Decimal(str(snap)) > Decimal('0.0000'):
+                return Decimal(str(snap))
+            return get_prod_cost(item_obj.product_id, item_obj.product.price if item_obj.product else Decimal('0.00'))
+
         txn_items = TransactionItem.objects.filter(transaction__in=txns_current).select_related('product')
-        cogs = sum((get_prod_cost(item.product_id, item.product.price if item.product else Decimal('0.00')) * Decimal(str(item.quantity)) for item in txn_items), Decimal('0.00'))
+        cogs = sum((get_item_unit_cogs(item) * Decimal(str(item.quantity)) for item in txn_items), Decimal('0.00'))
         gross_margin = curr_revenue - cogs
         gross_margin_pct = round(((float(gross_margin) / float(curr_revenue)) * 100) if curr_revenue > 0 else 0.0, 1)
 
         # Previous Period COGS & Gross Margin for Trend
         prev_txn_items = TransactionItem.objects.filter(transaction__in=txns_prev).select_related('product')
-        prev_cogs = sum((get_prod_cost(item.product_id, item.product.price if item.product else Decimal('0.00')) * Decimal(str(item.quantity)) for item in prev_txn_items), Decimal('0.00'))
+        prev_cogs = sum((get_item_unit_cogs(item) * Decimal(str(item.quantity)) for item in prev_txn_items), Decimal('0.00'))
         prev_gross_margin = prev_revenue - prev_cogs
         if prev_gross_margin > 0:
             margin_trend = ((float(gross_margin) - float(prev_gross_margin)) / float(prev_gross_margin)) * 100
         else:
             margin_trend = 100.0 if gross_margin > 0 else 0.0
 
-        # Stock Levels, Dormant Stocks & Hub-and-Spoke Valuation
+        # Stock Levels, Dormant Stocks & Strict Cost-Basis Valuation (Zero Retail Price Inflation / Zero Double Counting)
         thirty_days_ago = now - timedelta(days=30)
         sold_prod_ids = set(TransactionItem.objects.filter(
             transaction__transaction_status='Completed',
             transaction__transaction_date__gte=thirty_days_ago
         ).values_list('product_id', flat=True).distinct())
 
+        def get_ingredient_stock_cost(ing_stock_obj):
+            if ing_stock_obj.quantity_available <= Decimal('0.00'):
+                return Decimal('0.00')
+            if ing_stock_obj.total_cost and ing_stock_obj.total_cost > Decimal('0.00'):
+                return ing_stock_obj.total_cost
+            return (Decimal(str(ing_stock_obj.quantity_available)) * Decimal(str(ing_stock_obj.ingredient.cost_per_unit or 0))).quantize(Decimal('0.01'))
+
+        def get_product_stock_cost_basis(ps_obj):
+            if ps_obj.quantity_available <= Decimal('0.00'):
+                return Decimal('0.00')
+            return (Decimal(str(ps_obj.quantity_available)) * get_prod_cost(ps_obj.product_id, ps_obj.product.price if ps_obj.product else Decimal('0.00'))).quantize(Decimal('0.01'))
+
+        in_transit_qs = ProductTransfer.objects.filter(status='Dispatched').select_related('product')
+        if target_branch:
+            in_transit_qs = in_transit_qs.filter(source_branch=target_branch)
+        in_transit_inventory_value = sum(
+            (Decimal(str(t.quantity)) * get_prod_cost(t.product_id, t.product.price if t.product else Decimal('0.00')) for t in in_transit_qs),
+            Decimal('0.00')
+        ).quantize(Decimal('0.01'))
+
         is_satellite = False
         if target_branch:
             is_satellite = not bool(target_branch.main_hub or target_branch.branch_ID == 1 or 'ibaan' in target_branch.name.lower())
             if is_satellite:
                 prod_stocks = ProductStock.objects.filter(branch=target_branch).select_related('product')
-                total_stock_value = sum((ps.total_cost if ps.total_cost > 0 else (Decimal(str(ps.quantity_available)) * get_prod_cost(ps.product_id, ps.product.price))) for ps in prod_stocks)
+                total_stock_value = sum((get_product_stock_cost_basis(ps) for ps in prod_stocks), Decimal('0.00'))
                 stockouts = ProductStock.objects.filter(branch=target_branch, quantity_available__lte=0).count()
-                exp_prod = sum((Decimal(str(ps.quantity_available)) * get_prod_cost(ps.product_id, ps.product.price) for ps in ProductStock.objects.filter(branch=target_branch, quantity_available__gt=0, expiry_date__lte=end_of_today)), Decimal('0.00'))
-                dormant_prod = sum((Decimal(str(ps.quantity_available)) * get_prod_cost(ps.product_id, ps.product.price) for ps in ProductStock.objects.filter(branch=target_branch, quantity_available__gt=0).exclude(product_id__in=sold_prod_ids)), Decimal('0.00'))
+                exp_prod = sum((get_product_stock_cost_basis(ps) for ps in ProductStock.objects.filter(branch=target_branch, quantity_available__gt=0, expiry_date__lte=end_of_today).select_related('product')), Decimal('0.00'))
+                dormant_prod = sum((get_product_stock_cost_basis(ps) for ps in ProductStock.objects.filter(branch=target_branch, quantity_available__gt=0).exclude(product_id__in=sold_prod_ids).select_related('product')), Decimal('0.00'))
                 dead_stock_value = round(exp_prod + (dormant_prod * Decimal('0.25')), 2)
             else:
-                ing_cost = IngredientStock.objects.filter(branch=target_branch).aggregate(Sum('total_cost'))['total_cost__sum'] or Decimal('0.00')
-                prod_cost = sum((ps.total_cost if ps.total_cost > 0 else (Decimal(str(ps.quantity_available)) * get_prod_cost(ps.product_id, ps.product.price))) for ps in ProductStock.objects.filter(branch=target_branch).select_related('product'))
+                ing_cost = sum((get_ingredient_stock_cost(s) for s in IngredientStock.objects.filter(branch=target_branch).select_related('ingredient')), Decimal('0.00'))
+                prod_cost = sum((get_product_stock_cost_basis(ps) for ps in ProductStock.objects.filter(branch=target_branch).select_related('product')), Decimal('0.00'))
                 total_stock_value = ing_cost + prod_cost
                 stockouts = IngredientStock.objects.filter(branch=target_branch, quantity_available__lte=0).count() + ProductStock.objects.filter(branch=target_branch, quantity_available__lte=0).count()
-                exp_ing = sum((s.total_cost for s in IngredientStock.objects.filter(branch=target_branch, quantity_available__gt=0, expiry_date__lte=end_of_today)), Decimal('0.00'))
-                exp_prod = sum((Decimal(str(ps.quantity_available)) * get_prod_cost(ps.product_id, ps.product.price) for ps in ProductStock.objects.filter(branch=target_branch, quantity_available__gt=0, expiry_date__lte=end_of_today)), Decimal('0.00'))
-                dormant_prod = sum((Decimal(str(ps.quantity_available)) * get_prod_cost(ps.product_id, ps.product.price) for ps in ProductStock.objects.filter(branch=target_branch, quantity_available__gt=0).exclude(product_id__in=sold_prod_ids)), Decimal('0.00'))
+                exp_ing = sum((get_ingredient_stock_cost(s) for s in IngredientStock.objects.filter(branch=target_branch, quantity_available__gt=0, expiry_date__lte=end_of_today).select_related('ingredient')), Decimal('0.00'))
+                exp_prod = sum((get_product_stock_cost_basis(ps) for ps in ProductStock.objects.filter(branch=target_branch, quantity_available__gt=0, expiry_date__lte=end_of_today).select_related('product')), Decimal('0.00'))
+                dormant_prod = sum((get_product_stock_cost_basis(ps) for ps in ProductStock.objects.filter(branch=target_branch, quantity_available__gt=0).exclude(product_id__in=sold_prod_ids).select_related('product')), Decimal('0.00'))
                 dead_stock_value = round(exp_ing + exp_prod + (dormant_prod * Decimal('0.25')), 2)
         else:
-            ing_cost = IngredientStock.objects.all().aggregate(Sum('total_cost'))['total_cost__sum'] or Decimal('0.00')
-            prod_cost = sum((ps.total_cost if ps.total_cost > 0 else (Decimal(str(ps.quantity_available)) * get_prod_cost(ps.product_id, ps.product.price))) for ps in ProductStock.objects.all().select_related('product'))
-            total_stock_value = ing_cost + prod_cost
+            ing_cost = sum((get_ingredient_stock_cost(s) for s in IngredientStock.objects.select_related('ingredient').all()), Decimal('0.00'))
+            prod_cost = sum((get_product_stock_cost_basis(ps) for ps in ProductStock.objects.select_related('product').all()), Decimal('0.00'))
+            total_stock_value = ing_cost + prod_cost + in_transit_inventory_value
             stockouts = IngredientStock.objects.filter(quantity_available__lte=0).count() + ProductStock.objects.filter(quantity_available__lte=0).count()
-            exp_ing = sum((s.total_cost for s in IngredientStock.objects.filter(quantity_available__gt=0, expiry_date__lte=end_of_today)), Decimal('0.00'))
-            exp_prod = sum((Decimal(str(ps.quantity_available)) * get_prod_cost(ps.product_id, ps.product.price) for ps in ProductStock.objects.filter(quantity_available__gt=0, expiry_date__lte=end_of_today)), Decimal('0.00'))
-            dormant_prod = sum((Decimal(str(ps.quantity_available)) * get_prod_cost(ps.product_id, ps.product.price) for ps in ProductStock.objects.filter(quantity_available__gt=0).exclude(product_id__in=sold_prod_ids)), Decimal('0.00'))
+            exp_ing = sum((get_ingredient_stock_cost(s) for s in IngredientStock.objects.filter(quantity_available__gt=0, expiry_date__lte=end_of_today).select_related('ingredient')), Decimal('0.00'))
+            exp_prod = sum((get_product_stock_cost_basis(ps) for ps in ProductStock.objects.filter(quantity_available__gt=0, expiry_date__lte=end_of_today).select_related('product')), Decimal('0.00'))
+            dormant_prod = sum((get_product_stock_cost_basis(ps) for ps in ProductStock.objects.filter(quantity_available__gt=0).exclude(product_id__in=sold_prod_ids).select_related('product')), Decimal('0.00'))
             dead_stock_value = round(exp_ing + exp_prod + (dormant_prod * Decimal('0.25')), 2)
 
-        # Dynamic Inventory Turnover and GMROI
-        if total_stock_value > 0 and cogs > 0:
-            turnover = float(round(cogs / total_stock_value, 2))
-            gmroi = float(round(gross_margin / total_stock_value, 2))
+        # Period Average Inventory at Cost (Beginning + Ending) / 2 from KPIRecord snapshots
+        period_start_d = start_date.date() if isinstance(start_date, datetime) else start_date
+        kpi_snap_qs = KPIRecord.objects.filter(period_date__gte=period_start_d, inventory_value__gt=0)
+        if target_branch:
+            kpi_snap_qs = kpi_snap_qs.filter(branch=target_branch).order_by('period_date', 'kpi_ID')
+            opening_snap = kpi_snap_qs.first()
+            if opening_snap and opening_snap.period_date < today_local:
+                avg_inventory_at_cost = ((opening_snap.inventory_value + total_stock_value) / Decimal('2.00')).quantize(Decimal('0.01'))
+                valuation_basis = "Average Inventory at Cost"
+            else:
+                distinct_dates = list(kpi_snap_qs.values_list('period_date', flat=True).distinct())
+                if len(distinct_dates) >= 2:
+                    avg_inventory_at_cost = ((kpi_snap_qs.first().inventory_value + kpi_snap_qs.last().inventory_value) / Decimal('2.00')).quantize(Decimal('0.01'))
+                    valuation_basis = "Average Inventory at Cost"
+                else:
+                    avg_inventory_at_cost = total_stock_value
+                    valuation_basis = "Ending Inventory at Cost (Single Snapshot)"
+        else:
+            # Enterprise aggregate opening snapshot at earliest snapshot date in window
+            earliest_date = kpi_snap_qs.order_by('period_date').values_list('period_date', flat=True).first()
+            if earliest_date and earliest_date < today_local:
+                # Take latest record per branch on earliest_date
+                opening_sum = Decimal('0.00')
+                for b_val in kpi_snap_qs.filter(period_date=earliest_date).values('branch_id').annotate(v=Sum('inventory_value')):
+                    opening_sum += (b_val['v'] or Decimal('0.00'))
+                if opening_sum > Decimal('0.00'):
+                    avg_inventory_at_cost = ((opening_sum + total_stock_value) / Decimal('2.00')).quantize(Decimal('0.01'))
+                    valuation_basis = "Average Inventory at Cost"
+                else:
+                    avg_inventory_at_cost = total_stock_value
+                    valuation_basis = "Ending Inventory at Cost (Single Snapshot)"
+            else:
+                avg_inventory_at_cost = total_stock_value
+                valuation_basis = "Ending Inventory at Cost (Single Snapshot)"
+
+        # Dynamic Inventory Turnover and GMROI over Period Average Inventory at Cost
+        if avg_inventory_at_cost > 0 and cogs > 0:
+            turnover = float(round(cogs / avg_inventory_at_cost, 2))
+            gmroi = float(round(gross_margin / avg_inventory_at_cost, 2))
         else:
             latest_kpi = KPIRecord.objects.filter(branch=target_branch).order_by('-period_date').first() if target_branch else KPIRecord.objects.order_by('-period_date').first()
             turnover = float(latest_kpi.inventory_turnover) if latest_kpi else 0.00
@@ -548,6 +670,9 @@ class EnterpriseDashboardDataView(APIView):
             'gross_margin_pct': gross_margin_pct,
             'margin_trend': round(margin_trend, 1),
             'inventory_value': float(total_stock_value),
+            'avg_inventory_value': float(avg_inventory_at_cost),
+            'in_transit_inventory_value': float(in_transit_inventory_value),
+            'valuation_basis': valuation_basis,
             'dead_stock_value': float(dead_stock_value),
             'stockout_count': stockouts,
             'active_branches': active_branches, 
@@ -597,37 +722,40 @@ class EnterpriseDashboardDataView(APIView):
             b_txns = txns_current.filter(branch=b)
             b_rev = b_txns.aggregate(Sum('total_amount'))['total_amount__sum'] or Decimal('0.00')
             b_items = TransactionItem.objects.filter(transaction__in=b_txns).select_related('product')
-            b_cogs = sum((get_prod_cost(item.product_id, item.product.price if item.product else Decimal('0.00')) * Decimal(str(item.quantity)) for item in b_items), Decimal('0.00'))
+            b_cogs = sum((get_item_unit_cogs(item) * Decimal(str(item.quantity)) for item in b_items), Decimal('0.00'))
             b_margin = b_rev - b_cogs
             b_margin_pct = round(((float(b_margin) / float(b_rev)) * 100) if b_rev > 0 else 0.0, 1)
 
             is_b_hub = bool(b.main_hub or b.branch_ID == 1 or 'ibaan' in b.name.lower())
             if is_b_hub:
-                b_ing = IngredientStock.objects.filter(branch=b).aggregate(Sum('total_cost'))['total_cost__sum'] or Decimal('0.00')
-                b_prod = sum((ps.total_cost if ps.total_cost > 0 else (Decimal(str(ps.quantity_available)) * get_prod_cost(ps.product_id, ps.product.price))) for ps in ProductStock.objects.filter(branch=b).select_related('product'))
+                b_ing = sum((get_ingredient_stock_cost(s) for s in IngredientStock.objects.filter(branch=b).select_related('ingredient')), Decimal('0.00'))
+                b_prod = sum((get_product_stock_cost_basis(ps) for ps in ProductStock.objects.filter(branch=b).select_related('product')), Decimal('0.00'))
                 b_inv_val = b_ing + b_prod
                 b_stockouts = IngredientStock.objects.filter(branch=b, quantity_available__lte=0).count() + ProductStock.objects.filter(branch=b, quantity_available__lte=0).count()
-                b_exp_ing = sum((s.total_cost for s in IngredientStock.objects.filter(branch=b, quantity_available__gt=0, expiry_date__lte=end_of_today)), Decimal('0.00'))
-                b_exp_prod = sum((Decimal(str(ps.quantity_available)) * get_prod_cost(ps.product_id, ps.product.price) for ps in ProductStock.objects.filter(branch=b, quantity_available__gt=0, expiry_date__lte=end_of_today)), Decimal('0.00'))
-                b_dormant = sum((Decimal(str(ps.quantity_available)) * get_prod_cost(ps.product_id, ps.product.price) for ps in ProductStock.objects.filter(branch=b, quantity_available__gt=0).exclude(product_id__in=sold_prod_ids)), Decimal('0.00'))
+                b_exp_ing = sum((get_ingredient_stock_cost(s) for s in IngredientStock.objects.filter(branch=b, quantity_available__gt=0, expiry_date__lte=end_of_today).select_related('ingredient')), Decimal('0.00'))
+                b_exp_prod = sum((get_product_stock_cost_basis(ps) for ps in ProductStock.objects.filter(branch=b, quantity_available__gt=0, expiry_date__lte=end_of_today).select_related('product')), Decimal('0.00'))
+                b_dormant = sum((get_product_stock_cost_basis(ps) for ps in ProductStock.objects.filter(branch=b, quantity_available__gt=0).exclude(product_id__in=sold_prod_ids).select_related('product')), Decimal('0.00'))
                 b_dead_stock = round(b_exp_ing + b_exp_prod + (b_dormant * Decimal('0.25')), 2)
             else:
-                b_inv_val = sum((ps.total_cost if ps.total_cost > 0 else (Decimal(str(ps.quantity_available)) * get_prod_cost(ps.product_id, ps.product.price))) for ps in ProductStock.objects.filter(branch=b).select_related('product'))
+                b_inv_val = sum((get_product_stock_cost_basis(ps) for ps in ProductStock.objects.filter(branch=b).select_related('product')), Decimal('0.00'))
                 b_stockouts = ProductStock.objects.filter(branch=b, quantity_available__lte=0).count()
-                b_exp_prod = sum((Decimal(str(ps.quantity_available)) * get_prod_cost(ps.product_id, ps.product.price) for ps in ProductStock.objects.filter(branch=b, quantity_available__gt=0, expiry_date__lte=end_of_today)), Decimal('0.00'))
-                b_dormant = sum((Decimal(str(ps.quantity_available)) * get_prod_cost(ps.product_id, ps.product.price) for ps in ProductStock.objects.filter(branch=b, quantity_available__gt=0).exclude(product_id__in=sold_prod_ids)), Decimal('0.00'))
+                b_exp_prod = sum((get_product_stock_cost_basis(ps) for ps in ProductStock.objects.filter(branch=b, quantity_available__gt=0, expiry_date__lte=end_of_today).select_related('product')), Decimal('0.00'))
+                b_dormant = sum((get_product_stock_cost_basis(ps) for ps in ProductStock.objects.filter(branch=b, quantity_available__gt=0).exclude(product_id__in=sold_prod_ids).select_related('product')), Decimal('0.00'))
                 b_dead_stock = round(b_exp_prod + (b_dormant * Decimal('0.25')), 2)
 
             b_turnover = round(float(b_cogs / b_inv_val), 2) if b_inv_val > 0 and b_cogs > 0 else 0.0
             b_gmroi = round(float(b_margin / b_inv_val), 2) if b_inv_val > 0 and b_margin > 0 else 0.0
 
             base_monthly_target = branch_monthly_targets_map.get(b.branch_ID, Decimal('40000.00'))
-            if days == 7:
-                target_sales = round(base_monthly_target * Decimal('0.25'), 2)
+            if custom_from or custom_to:
+                scaling_factor = Decimal(str(days)) / Decimal('30.0')
+            elif days == 7:
+                scaling_factor = Decimal('0.25')
             elif days == 210:
-                target_sales = round(base_monthly_target * Decimal('7.00'), 2)
+                scaling_factor = Decimal('7.00')
             else:
-                target_sales = round(base_monthly_target, 2)
+                scaling_factor = Decimal('1.00')
+            target_sales = (base_monthly_target * scaling_factor).quantize(Decimal('0.01'))
                 
             actual_float = float(b_rev)
             target_float = float(target_sales)
@@ -643,7 +771,11 @@ class EnterpriseDashboardDataView(APIView):
                 'actual': actual_float,  # backwards compatibility
                 'target_sales': target_float,
                 'target': target_float,  # backwards compatibility
+                'scaled_target': target_float,
+                'monthly_target': float(base_monthly_target),
                 'base_monthly_target': float(base_monthly_target),
+                'period_days': days,
+                'scaling_factor': round(float(scaling_factor), 4),
                 'achievement_pct': achievement_pct,
                 'status': status_str,
                 'cogs': float(b_cogs),
@@ -662,19 +794,51 @@ class EnterpriseDashboardDataView(APIView):
         branch_performance.sort(key=lambda x: x['actual'], reverse=True)
         branch_kpi_breakdown.sort(key=lambda x: x['actual'], reverse=True)
 
-        # 5. Deterministic Product Classification Matrix & Top Products
+        # 5. Deterministic Product Classification Matrix & Top Products (Event-Lift Seasonal Check)
+        prod_30d_qs = TransactionItem.objects.filter(
+            transaction__transaction_status='Completed',
+            transaction__transaction_date__gte=thirty_days_ago
+        )
+        if target_branch:
+            prod_30d_qs = prod_30d_qs.filter(transaction__branch=target_branch)
+
         prod_30d_sales = {
             it['product_id']: it['units']
-            for it in TransactionItem.objects.filter(
-                transaction__transaction_status='Completed',
-                transaction__transaction_date__gte=thirty_days_ago
-            ).values('product_id').annotate(units=Sum('quantity'))
+            for it in prod_30d_qs.values('product_id').annotate(units=Sum('quantity'))
         }
 
-        is_seasonal_event = ExternalVariable.objects.filter(
-            is_active=True,
-            variable_type__in=['Holiday', 'Weather Seasonality']
-        ).exists()
+        win_end = today_local
+        win_start = win_end - timedelta(days=29)
+        active_ev_ranges = list(
+            ExternalVariable.objects.filter(
+                is_active=True,
+                end_date__gte=win_start,
+                start_date__lte=win_end
+            ).values_list('start_date', 'end_date')
+        )
+        event_days_set = set()
+        for ev_s, ev_e in active_ev_ranges:
+            cur_d = max(win_start, ev_s)
+            end_d = min(win_end, ev_e)
+            while cur_d <= end_d:
+                event_days_set.add(cur_d)
+                cur_d += timedelta(days=1)
+
+        event_units_map = {}
+        baseline_units_map = {}
+        if event_days_set:
+            for pid_val, txn_dt, q_val in prod_30d_qs.values_list('product_id', 'transaction__transaction_date', 'quantity'):
+                if not txn_dt:
+                    continue
+                loc_d = timezone.localtime(txn_dt).date() if timezone.is_aware(txn_dt) else txn_dt.date()
+                if loc_d in event_days_set:
+                    event_units_map[pid_val] = event_units_map.get(pid_val, 0) + int(q_val or 0)
+                else:
+                    baseline_units_map[pid_val] = baseline_units_map.get(pid_val, 0) + int(q_val or 0)
+
+        num_event_days = len(event_days_set)
+        num_base_days = max(1, 30 - num_event_days)
+        classification_scope = f"Branch: {target_branch.name}" if target_branch else "Enterprise"
 
         top_items = TransactionItem.objects.filter(transaction__in=txns_current).values(
             'product_id', 'product__product_name', 'product__category__category_name', 'product__price'
@@ -691,23 +855,31 @@ class EnterpriseDashboardDataView(APIView):
             rev = float(item['rev'])
             trend = round(((rev / float(curr_revenue)) * 100) if curr_revenue > 0 else 0, 1)
 
-            unit_bom = get_prod_cost(p_id, item['product__price'])
-            p_cogs = float(unit_bom * Decimal(str(units)))
+            # Historical COGS for product row
+            p_items = [ti for ti in txn_items if ti.product_id == p_id]
+            p_cogs = float(sum((get_item_unit_cogs(ti) * Decimal(str(ti.quantity)) for ti in p_items), Decimal('0.00')))
             p_margin = rev - p_cogs
             p_margin_pct = round(((p_margin / rev) * 100) if rev > 0 else 0.0, 1)
 
-            # Deterministic classification based on 30-day velocity and context
+            # Deterministic classification with measurable event-window demand lift for 'Seasonal'
             units_30d = prod_30d_sales.get(p_id, units)
-            cat_lower = p_cat.lower()
-            is_seasonal_item = is_seasonal_event and any(k in cat_lower for k in ['cake', 'special', 'seasonal', 'holiday', 'drink'])
+            ev_u = event_units_map.get(p_id, 0)
+            base_u = baseline_units_map.get(p_id, 0)
+            ev_vel = (ev_u / float(num_event_days)) if num_event_days > 0 else 0.0
+            base_vel = base_u / float(num_base_days)
+            has_seasonal_lift = bool(
+                num_event_days > 0
+                and ev_u >= 3
+                and (base_vel == 0.0 or ev_vel >= (base_vel * 1.25))
+            )
 
             if units_30d >= 50:
                 classification = 'Best-Selling'
                 rec_action = "High velocity. Maintain priority commissary safety stock & high production priority."
                 class_summary['best_selling'] += 1
-            elif is_seasonal_item:
+            elif has_seasonal_lift:
                 classification = 'Seasonal'
-                rec_action = "Elevated demand window. Buffer inventory during peak promotional periods."
+                rec_action = "Measurable event-window demand surge (>=1.25x baseline). Buffer inventory during promotional/holiday dates."
                 class_summary['seasonal'] += 1
             elif units_30d <= 10:
                 classification = 'Slow-Moving'
@@ -732,6 +904,7 @@ class EnterpriseDashboardDataView(APIView):
                 'gross_margin': round(p_margin, 2),
                 'gross_margin_pct': p_margin_pct,
                 'classification': classification,
+                'classification_scope': classification_scope,
                 'recommended_action': rec_action
             })
 
@@ -760,11 +933,17 @@ class EnterpriseDashboardDataView(APIView):
                 'recommendation': p.recommendation,
                 'justification': p.justification,
                 'recommended_quantity': float(p.recommended_quantity) if p.recommended_quantity is not None else 0.0,
+                'deterministic_baseline_qty': float(p.deterministic_baseline_qty) if p.deterministic_baseline_qty is not None else None,
+                'original_recommended_quantity': float(p.original_recommended_quantity) if p.original_recommended_quantity is not None else None,
                 'recommended_date': rec_date,
                 'estimated_cost': cost_val,
                 'status': p.status,
                 'is_overridden': p.is_overridden,
-                'override_reason': p.override_reason or ''
+                'override_reason': p.override_reason or '',
+                'constraint_conflict': bool(p.constraint_conflict),
+                'conflict_details': p.conflict_details or '',
+                'generation_source': p.generation_source or 'gemini',
+                'model_identifier': p.model_identifier or '',
             })
 
         all_prescriptions = PrescriptiveOutput.objects.all()
@@ -863,6 +1042,7 @@ class EnterpriseDashboardDataView(APIView):
             'prescription_history': prescription_history,
             'ai_eval_metrics': ai_eval_metrics,
             'branches': branches_data,
+            'classification_scope': classification_scope,
             'selected_branch': target_branch.name if target_branch else 'All Branches',
             'selected_branch_id': target_branch.branch_ID if target_branch else 'all'
         })
@@ -932,10 +1112,11 @@ class RunETLPipelineView(APIView):
         thirty_days_ago = timezone.now() - timedelta(days=30)
         branches = Branch.objects.all()
         
-        # Pre-calculate BOM unit costs once before branch loop
+        # Pre-calculate BOM unit costs with exact unit conversion once before branch loop
         bom_cost_map = {}
         for bom in BillOfMaterial.objects.select_related('ingredient').all():
-            cost = Decimal(str(bom.quantity_required)) * bom.ingredient.cost_per_unit
+            conv_qty = convert_to_ingredient_unit(bom.quantity_required, bom.measurement_unit, bom.ingredient.measurement_unit)
+            cost = conv_qty * bom.ingredient.cost_per_unit
             bom_cost_map[bom.product_id] = bom_cost_map.get(bom.product_id, Decimal('0.00')) + cost
 
         # 1. Transform & Load: Batch Calculate KPIs 
@@ -945,30 +1126,36 @@ class RunETLPipelineView(APIView):
             ).prefetch_related('items__product')
             total_rev = recent_txns.aggregate(Sum('total_amount'))['total_amount__sum'] or Decimal('0.00')
             
-            # Calculate Exact COGS via Bill of Materials in memory
+            # Calculate Exact Historical COGS via TransactionItem.unit_cogs snapshot (fallback to live BOM only when 0)
             cogs = Decimal('0.00')
             for txn in recent_txns:
                 for item in txn.items.all():
-                    item_cost = bom_cost_map.get(item.product_id, Decimal('0.00'))
+                    snap = getattr(item, 'unit_cogs', None)
+                    if snap is not None and Decimal(str(snap)) > Decimal('0.0000'):
+                        item_cost = Decimal(str(snap))
+                    else:
+                        item_cost = bom_cost_map.get(item.product_id, (item.product.price * Decimal('0.38')) if item.product else Decimal('0.00'))
                     cogs += (item_cost * item.quantity)
                     
             gross_margin = total_rev - cogs
             is_satellite_branch = not bool(branch.main_hub or branch.branch_ID == 1 or 'ibaan' in branch.name.lower())
-            
+
+            prod_stocks = ProductStock.objects.filter(branch=branch).select_related('product')
+            prod_val = sum(
+                (Decimal(str(ps.quantity_available)) * bom_cost_map.get(ps.product_id, ps.product.price * Decimal('0.38'))
+                 for ps in prod_stocks if ps.quantity_available > 0),
+                Decimal('0.00')
+            )
             if is_satellite_branch:
-                prod_stocks = ProductStock.objects.filter(branch=branch).select_related('product')
-                prod_val = Decimal('0.00')
-                for ps in prod_stocks:
-                    if ps.total_cost > 0:
-                        prod_val += ps.total_cost
-                    else:
-                        prod_val += (Decimal(str(ps.quantity_available)) * (ps.product.price * Decimal('0.35')))
-                avg_inventory_cost = prod_val if prod_val > 0 else Decimal('1.00')
+                inv_at_cost = prod_val
                 stockouts = ProductStock.objects.filter(branch=branch, quantity_available__lte=0).count()
             else:
-                ing_cost = IngredientStock.objects.filter(branch=branch).aggregate(Sum('total_cost'))['total_cost__sum'] or Decimal('0.00')
-                prod_cost = ProductStock.objects.filter(branch=branch).aggregate(Sum('total_cost'))['total_cost__sum'] or Decimal('0.00')
-                avg_inventory_cost = (ing_cost + prod_cost) if (ing_cost + prod_cost) > 0 else Decimal('1.00')
+                ing_cost = sum(
+                    (s.total_cost if s.total_cost > 0 else Decimal(str(s.quantity_available)) * Decimal(str(s.ingredient.cost_per_unit or 0))
+                     for s in IngredientStock.objects.filter(branch=branch, quantity_available__gt=0).select_related('ingredient')),
+                    Decimal('0.00')
+                )
+                inv_at_cost = ing_cost + prod_val
                 stockouts = IngredientStock.objects.filter(branch=branch, quantity_available__lte=0).count() + ProductStock.objects.filter(branch=branch, quantity_available__lte=0).count()
 
             # Calculate dead stock value: expired items + 0.25 * dormant inventory
@@ -981,6 +1168,13 @@ class RunETLPipelineView(APIView):
                 exp_ing_val = sum((s.total_cost for s in IngredientStock.objects.filter(branch=branch, quantity_available__gt=0, expiry_date__lte=end_of_today)), Decimal('0.00'))
                 dead_stock_val = round(exp_ing_val + exp_prod_val + (dormant_val * Decimal('0.25')), 2)
 
+            # Period Average Inventory if prior snapshot exists
+            prior_snap = KPIRecord.objects.filter(branch=branch, period_date__lt=today, period_date__gte=(today - timedelta(days=30)), inventory_value__gt=0).order_by('period_date').first()
+            if prior_snap:
+                avg_inventory_cost = ((prior_snap.inventory_value + inv_at_cost) / Decimal('2.00')).quantize(Decimal('0.01'))
+            else:
+                avg_inventory_cost = inv_at_cost
+
             # Apply Panel Formulas
             inv_turnover = cogs / avg_inventory_cost if avg_inventory_cost > 0 else Decimal('0.00')
             gmroi = gross_margin / avg_inventory_cost if avg_inventory_cost > 0 else Decimal('0.00')
@@ -988,10 +1182,11 @@ class RunETLPipelineView(APIView):
             KPIRecord.objects.create(
                 branch=branch, inventory_turnover=round(inv_turnover, 2), gmroi=round(gmroi, 2),
                 gross_margin=round(gross_margin, 2), total_revenue=round(total_rev, 2),
+                inventory_value=round(inv_at_cost, 2),
                 dead_stock_value=dead_stock_val, stockout_count=stockouts, period_date=today
             )
             
-        # 2. Deterministic Product Classification Matrix
+        # 2. Deterministic Product Classification Matrix (Event-Lift Seasonal Criteria)
         recent_txns = Transaction.objects.filter(
             transaction_status='Completed', transaction_date__gte=thirty_days_ago
         ).prefetch_related('items__product')
@@ -999,23 +1194,45 @@ class RunETLPipelineView(APIView):
         for txn in recent_txns:
             for item in txn.items.all():
                 product_sales[item.product_id] = product_sales.get(item.product_id, 0) + item.quantity
-                
-        # Check if a Holiday or Weather Seasonality is currently active
-        is_seasonal = ExternalVariable.objects.filter(is_active=True, variable_type__in=['Holiday', 'Weather Seasonality']).exists()
+
+        win_end = today
+        win_start = win_end - timedelta(days=29)
+        ev_ranges = list(ExternalVariable.objects.filter(is_active=True, end_date__gte=win_start, start_date__lte=win_end).values_list('start_date', 'end_date'))
+        etl_event_days = set()
+        for es, ee in ev_ranges:
+            c_d = max(win_start, es)
+            e_d = min(win_end, ee)
+            while c_d <= e_d:
+                etl_event_days.add(c_d)
+                c_d += timedelta(days=1)
+
+        ev_u_map = {}
+        base_u_map = {}
+        if etl_event_days:
+            for txn in recent_txns:
+                ld = timezone.localtime(txn.transaction_date).date() if timezone.is_aware(txn.transaction_date) else txn.transaction_date.date()
+                target_m = ev_u_map if ld in etl_event_days else base_u_map
+                for item in txn.items.all():
+                    target_m[item.product_id] = target_m.get(item.product_id, 0) + item.quantity
+        num_ev_d = len(etl_event_days)
+        num_base_d = max(1, 30 - num_ev_d)
 
         ProductClassification.objects.all().delete()
         all_active_products = Product.objects.filter(is_active=True).select_related('category')
         for prod in all_active_products:
             qty = product_sales.get(prod.product_ID, 0)
-            cat_name = (prod.category.category_name if prod.category else '').lower()
-            is_seasonal_item = is_seasonal and any(k in cat_name for k in ['cake', 'special', 'seasonal', 'holiday', 'drink'])
+            ev_u = ev_u_map.get(prod.product_ID, 0)
+            base_u = base_u_map.get(prod.product_ID, 0)
+            ev_v = (ev_u / float(num_ev_d)) if num_ev_d > 0 else 0.0
+            base_v = base_u / float(num_base_d)
+            has_lift = bool(num_ev_d > 0 and ev_u >= 3 and (base_v == 0.0 or ev_v >= base_v * 1.25))
 
             if qty >= 50:
                 classification = 'Best-Selling'
                 rec_action = "High velocity. Maintain priority commissary safety stock & high production priority."
-            elif is_seasonal_item:
+            elif has_lift:
                 classification = 'Seasonal'
-                rec_action = "Elevated demand window. Buffer inventory during peak promotional periods."
+                rec_action = "Measurable event-window demand surge (>=1.25x baseline). Buffer inventory during peak promotional periods."
             elif qty <= 10:
                 classification = 'Slow-Moving'
                 rec_action = "Low rotation. Consider display bundling, promotional discounting, or reducing batch transfers."
@@ -1117,40 +1334,34 @@ class ExportKPIReportView(APIView):
             cogs = Decimal('0.00')
             for txn in recent_txns:
                 for item in txn.items.all():
-                    item_unit_cost = bom_cost_map.get(
-                        item.product_id,
-                        (item.product.price * Decimal('0.38')) if item.product else Decimal('0.00')
-                    )
+                    snap = getattr(item, 'unit_cogs', None)
+                    if snap is not None and Decimal(str(snap)) > Decimal('0.0000'):
+                        item_unit_cost = Decimal(str(snap))
+                    else:
+                        item_unit_cost = bom_cost_map.get(
+                            item.product_id,
+                            (item.product.price * Decimal('0.38')) if item.product else Decimal('0.00')
+                        )
                     cogs += item_unit_cost * Decimal(str(item.quantity))
 
             gross_margin = total_rev - cogs
             gross_margin_pct = round(((float(gross_margin) / float(total_rev)) * 100) if total_rev > 0 else 0.0, 1)
 
             is_sat = not bool(branch.main_hub or branch.branch_ID == 1 or 'ibaan' in branch.name.lower())
+            comp_prod = sum(
+                (Decimal(str(ps.quantity_available)) * bom_cost_map.get(ps.product_id, ps.product.price * Decimal('0.38'))
+                 for ps in ProductStock.objects.filter(branch=branch, quantity_available__gt=0).select_related('product')),
+                Decimal('0.00')
+            )
             if is_sat:
-                prod_stocks = ProductStock.objects.filter(branch=branch).select_related('product')
-                inv_val = Decimal('0.00')
-                for ps in prod_stocks:
-                    if ps.total_cost > 0:
-                        inv_val += ps.total_cost
-                    else:
-                        unit_c = bom_cost_map.get(ps.product_id, ps.product.price * Decimal('0.38'))
-                        inv_val += Decimal(str(ps.quantity_available)) * unit_c
+                inv_val = comp_prod
                 stockouts = ProductStock.objects.filter(branch=branch, quantity_available__lte=0).count()
                 exp_prod = sum((Decimal(str(ps.quantity_available)) * bom_cost_map.get(ps.product_id, ps.product.price * Decimal('0.38')) for ps in ProductStock.objects.filter(branch=branch, quantity_available__gt=0, expiry_date__lte=end_of_today)), Decimal('0.00'))
                 dormant_prod = sum((Decimal(str(ps.quantity_available)) * bom_cost_map.get(ps.product_id, ps.product.price * Decimal('0.38')) for ps in ProductStock.objects.filter(branch=branch, quantity_available__gt=0).exclude(product_id__in=sold_prod_ids)), Decimal('0.00'))
                 dead_stock_value = round(exp_prod + (dormant_prod * Decimal('0.25')), 2)
             else:
                 ing_cost = IngredientStock.objects.filter(branch=branch).aggregate(Sum('total_cost'))['total_cost__sum'] or Decimal('0.00')
-                prod_cost = ProductStock.objects.filter(branch=branch).aggregate(Sum('total_cost'))['total_cost__sum'] or Decimal('0.00')
-                comp_prod = Decimal('0.00')
-                for ps in ProductStock.objects.filter(branch=branch).select_related('product'):
-                    if ps.total_cost > 0:
-                        comp_prod += ps.total_cost
-                    else:
-                        unit_c = bom_cost_map.get(ps.product_id, ps.product.price * Decimal('0.38'))
-                        comp_prod += Decimal(str(ps.quantity_available)) * unit_c
-                inv_val = ing_cost + max(prod_cost, comp_prod)
+                inv_val = ing_cost + comp_prod
                 stockouts = IngredientStock.objects.filter(branch=branch, quantity_available__lte=0).count() + ProductStock.objects.filter(branch=branch, quantity_available__lte=0).count()
                 exp_ing = sum((s.total_cost for s in IngredientStock.objects.filter(branch=branch, quantity_available__gt=0, expiry_date__lte=end_of_today)), Decimal('0.00'))
                 exp_prod = sum((Decimal(str(ps.quantity_available)) * bom_cost_map.get(ps.product_id, ps.product.price * Decimal('0.38')) for ps in ProductStock.objects.filter(branch=branch, quantity_available__gt=0, expiry_date__lte=end_of_today)), Decimal('0.00'))
@@ -1170,6 +1381,7 @@ class ExportKPIReportView(APIView):
                     'gmroi': gmroi,
                     'gross_margin': round(gross_margin, 2),
                     'total_revenue': round(total_rev, 2),
+                    'inventory_value': round(inv_val, 2),
                     'dead_stock_value': dead_stock_value,
                     'stockout_count': stockouts
                 }
@@ -1199,7 +1411,9 @@ class ExportKPIReportView(APIView):
         writer.writerow(['=== CURRENT PERIOD LIVE KPI SUMMARY ==='])
         writer.writerow([
             'Timeframe', 'Period Date', 'Branch Name', 'Total Revenue (PHP)',
-            'COGS (PHP)', 'Gross Margin (PHP)', 'Gross Margin %', 'Inventory Value (PHP)',
+            'BOM Material COGS (Est. Ingredient Cost) (PHP)',
+            'Material Gross Margin (Excl. Labor & Overhead) (PHP)', 'Material Gross Margin %',
+            'Inventory Value at Cost (PHP)',
             'Inventory Turnover', 'GMROI', 'Dead Stock Value (PHP)', 'Stockout Count'
         ])
         for s in live_summaries:

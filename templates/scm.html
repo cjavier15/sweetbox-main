@@ -195,8 +195,8 @@
                 <i class="fas fa-warehouse text-gold"></i>
             </div>
             <div class="flex-grow-1 min-w-0">
-                <h6 class="fw-bold mb-1" style="color: var(--sb-espresso-dark);">Central Commissary Hub Architecture Active</h6>
-                <p class="mb-0 small" style="color: var(--sb-text-body);">Raw ingredients and BOM production are centrally managed at Ibaan (Main Hub). Satellite branches track finished goods and assigned items in Product Availability.</p>
+                <h6 class="fw-bold mb-1" style="color: var(--text-primary);">Central Commissary Hub Architecture Active</h6>
+                <p class="mb-0 small" style="color: var(--text-secondary);">Raw ingredients and BOM production are centrally managed at Ibaan (Main Hub). Satellite branches track finished goods and assigned items in Product Availability.</p>
             </div>
             <button type="button" class="btn btn-sm btn-sb-gold fw-bold px-3 text-dark d-inline-flex align-items-center gap-1 shadow-sm" onclick="switchToProductWatchTab()">
                 <i class="fas fa-boxes-stacked"></i> Go to Product Availability
@@ -305,10 +305,11 @@
                 <div class="d-flex flex-wrap align-items-center gap-2" id="inv-status-pills">
                     <span class="small text-muted me-1 fw-bold">Status:</span>
                     <button type="button" class="filter-pill-btn active" data-status="all" onclick="filterInvByStatus('all')">All Status</button>
-                    <button type="button" class="filter-pill-btn" data-status="In Stock" onclick="filterInvByStatus('In Stock')"><span class="badge rounded-circle p-0" style="width:7px;height:7px;display:inline-block;background-color:#15803D;"></span>In Stock</button>
+                    <button type="button" class="filter-pill-btn" data-status="In Stock" onclick="filterInvByStatus('In Stock')"><span class="badge rounded-circle p-0" style="width:7px;height:7px;display:inline-block;background-color:#15803D;"></span>In Stock / High</button>
                     <button type="button" class="filter-pill-btn" data-status="Low Stock" onclick="filterInvByStatus('Low Stock')"><span class="badge rounded-circle p-0" style="width:7px;height:7px;display:inline-block;background-color:#D97706;"></span>Low Stock</button>
                     <button type="button" class="filter-pill-btn" data-status="Critical" onclick="filterInvByStatus('Critical')"><span class="badge rounded-circle p-0" style="width:7px;height:7px;display:inline-block;background-color:#DC2626;"></span>Critical / Out of Stock</button>
                     <button type="button" class="filter-pill-btn" data-status="Expiring Soon" onclick="filterInvByStatus('Expiring Soon')"><span class="badge rounded-circle p-0" style="width:7px;height:7px;display:inline-block;background-color:#C2410C;"></span>Expiring Soon</button>
+                    <button type="button" class="filter-pill-btn" data-status="Expired" onclick="filterInvByStatus('Expired')"><span class="badge rounded-circle p-0" style="width:7px;height:7px;display:inline-block;background-color:#991B1B;"></span>Expired</button>
                 </div>
             </div>
         </div>
@@ -462,9 +463,10 @@
                 <div class="d-flex flex-wrap align-items-center gap-2" id="pw-status-pills">
                     <span class="small text-muted me-1 fw-bold">Status:</span>
                     <button type="button" class="filter-pill-btn active" data-status="all" onclick="setPWStatus('all', this)">All</button>
-                    <button type="button" class="filter-pill-btn" data-status="In Stock" onclick="setPWStatus('In Stock', this)"><span class="badge rounded-circle p-0" style="width:7px;height:7px;display:inline-block;background-color:#15803D;"></span>In Stock</button>
+                    <button type="button" class="filter-pill-btn" data-status="In Stock" onclick="setPWStatus('In Stock', this)"><span class="badge rounded-circle p-0" style="width:7px;height:7px;display:inline-block;background-color:#15803D;"></span>In Stock / High</button>
                     <button type="button" class="filter-pill-btn" data-status="Low Stock" onclick="setPWStatus('Low Stock', this)"><span class="badge rounded-circle p-0" style="width:7px;height:7px;display:inline-block;background-color:#D97706;"></span>Low Stock</button>
                     <button type="button" class="filter-pill-btn" data-status="Critical" onclick="setPWStatus('Critical', this)"><span class="badge rounded-circle p-0" style="width:7px;height:7px;display:inline-block;background-color:#DC2626;"></span>Critical / Out of Stock</button>
+                    <button type="button" class="filter-pill-btn" data-status="Expired" onclick="setPWStatus('Expired', this)"><span class="badge rounded-circle p-0" style="width:7px;height:7px;display:inline-block;background-color:#991B1B;"></span>Expired</button>
                 </div>
             </div>
         </div>
@@ -498,6 +500,35 @@
                         Next <i class="fas fa-chevron-right ms-1"></i>
                     </button>
                 </div>
+            </div>
+        </div>
+
+        <!-- Inter-Branch Transfer Tracking Panel (Pending -> Dispatched -> Received / Incomplete / Rejected) -->
+        <div class="card sb-card border-0 shadow-sm mt-4 overflow-hidden" id="transfer-tracking-card">
+            <div class="card-header bg-white py-3 px-3 d-flex flex-wrap justify-content-between align-items-center gap-2 border-bottom">
+                <h6 class="fw-bold text-title mb-0 d-flex align-items-center gap-2">
+                    <i class="fas fa-truck-fast text-gold"></i> Inter-Branch Transfer Lifecycle Tracking
+                </h6>
+                <span class="badge badge-sb-neutral" id="transfer-tracking-count">0 transfers</span>
+            </div>
+            <div class="card-body p-0 table-responsive">
+                <table class="table table-hover align-middle mb-0 small">
+                    <thead>
+                        <tr>
+                            <th>Transfer #</th>
+                            <th>Product</th>
+                            <th>Route</th>
+                            <th class="text-end">Dispatched Qty</th>
+                            <th class="text-end">Received Qty</th>
+                            <th>Status</th>
+                            <th>Date</th>
+                            <th class="text-end pe-3">Lifecycle Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody id="transfer-tracking-tbody">
+                        <tr><td colspan="8" class="text-center text-muted py-4">No inter-branch transfers recorded yet.</td></tr>
+                    </tbody>
+                </table>
             </div>
         </div>
     </div>
@@ -603,6 +634,7 @@
                 <i class="fas fa-truck-fast" style="color: #1D4ED8;"></i> Dispatch <span class="badge-pill-count" id="pa-count-dispatch">0</span>
             </button>
         </div>
+        <div id="scm-fallback-banner" class="alert alert-warning d-none py-2 px-3 small mb-3 d-flex align-items-center"></div>
         <div class="row g-3 mb-5" id="prescriptive-actions-container">
         </div>
 
@@ -921,7 +953,15 @@
                                placeholder="e.g., 5"
                                onkeydown="return !['e','E','+','-'].includes(event.key)"
                                oninput="if(this.max && +this.value > +this.max) this.value = this.max;" required>
-                        <small class="text-muted" id="transfer-qty-hint">Quantity will be deducted from hub and added to satellite display counter.</small>
+                        <small class="text-muted" id="transfer-qty-hint">Dispatch deducts Hub stock immediately as In-Transit until confirmed received at the destination branch.</small>
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label fw-bold text-title small">Dispatch Mode</label>
+                        <select id="transfer-action-mode" class="form-select">
+                            <option value="dispatch" selected>Dispatch Now (Deduct Hub -> In-Transit for Branch Confirmation)</option>
+                            <option value="pending">Save as Pending Dispatch (Reserve Later)</option>
+                        </select>
                     </div>
 
                     <div class="mb-4">
@@ -931,6 +971,75 @@
 
                     <button type="submit" id="btn-submit-transfer" class="btn btn-sb-gold w-100 fw-bold py-2 shadow-sm d-flex align-items-center justify-content-center gap-2">
                         <i class="fas fa-paper-plane"></i> Dispatch Transfer
+                    </button>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Confirm Transfer Receipt Modal -->
+<div class="modal fade" id="transferReceiveModal" tabindex="-1">
+    <div class="modal-dialog modal-dialog-centered modal-fullscreen-sm-down">
+        <div class="modal-content border-0 shadow-lg">
+            <div class="modal-header bg-dark">
+                <h5 class="modal-title fw-bold text-white d-flex align-items-center gap-2">
+                    <i class="fas fa-box-open text-gold"></i> Confirm Transfer Receipt (<span id="rx-transfer-label">#</span>)
+                </h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body" style="background-color: var(--bg-canvas);">
+                <form onsubmit="submitTransferReceive(event)">
+                    <input type="hidden" id="rx-transfer-id">
+                    <input type="hidden" id="rx-dispatched-qty">
+                    <div class="p-3 rounded border mb-3" style="background-color: var(--bg-surface);">
+                        <div class="fw-bold text-title" id="rx-product-name">Product</div>
+                        <small class="text-muted" id="rx-route-summary">Dispatched quantity: --</small>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label fw-bold text-title small">Actual Received Quantity</label>
+                        <input type="number" step="0.01" min="0.01" id="rx-received-qty" class="form-control" required oninput="onRxQtyChange()">
+                        <small class="text-muted">If received count is less than dispatched, transfer will be flagged <strong>Incomplete</strong>.</small>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label fw-bold text-title small">Receipt / Discrepancy Notes <span id="rx-notes-req" class="text-danger d-none">* (Required for shortage)</span></label>
+                        <textarea id="rx-notes" class="form-control" rows="2" placeholder="Optional for full receipt; required if items are missing or damaged..."></textarea>
+                    </div>
+                    <button type="submit" class="btn btn-sb-approve w-100 fw-bold py-2">
+                        <i class="fas fa-check-circle me-1"></i> Confirm Receipt & Add to Branch Stock
+                    </button>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Reject Transfer Modal -->
+<div class="modal fade" id="transferRejectModal" tabindex="-1">
+    <div class="modal-dialog modal-dialog-centered modal-fullscreen-sm-down">
+        <div class="modal-content border-0 shadow-lg">
+            <div class="modal-header bg-dark">
+                <h5 class="modal-title fw-bold text-white d-flex align-items-center gap-2">
+                    <i class="fas fa-ban text-danger"></i> Reject Transfer (<span id="rej-transfer-label">#</span>)
+                </h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body" style="background-color: var(--bg-canvas);">
+                <form onsubmit="submitTransferReject(event)">
+                    <input type="hidden" id="rej-transfer-id">
+                    <input type="hidden" id="rej-transfer-status">
+                    <div class="mb-3">
+                        <label class="form-label fw-bold text-title small">Mandatory Rejection Reason <span class="text-danger">*</span></label>
+                        <textarea id="rej-reason-input" class="form-control" rows="2" required placeholder="Explain why transfer was cancelled or rejected..."></textarea>
+                    </div>
+                    <div class="form-check mb-3 d-none" id="rej-return-hub-wrap">
+                        <input class="form-check-input" type="checkbox" id="rej-return-hub-check" checked>
+                        <label class="form-check-label small text-title" for="rej-return-hub-check">
+                            Return dispatched units back to Ibaan Main Hub stock (uncheck if spoiled/lost in transit)
+                        </label>
+                    </div>
+                    <button type="submit" class="btn btn-sb-danger-soft w-100 fw-bold py-2">
+                        <i class="fas fa-check me-1"></i> Confirm Transfer Rejection
                     </button>
                 </form>
             </div>
@@ -1029,11 +1138,11 @@
                 <!-- Shared Overview Banner -->
                 <div class="mb-3 p-3 rounded border d-flex justify-content-between align-items-center flex-wrap gap-2" style="background-color: var(--sb-bg-surface);">
                     <div>
-                        <span class="badge mb-1" style="background-color: var(--sb-gold-subtle); color: var(--sb-espresso-dark);" id="adj-item-type-badge">Ingredient</span>
+                        <span class="badge badge-sb-warning mb-1" id="adj-item-type-badge">Ingredient</span>
                         <h5 class="fw-bold mb-0 text-title" id="adj-item-subtitle">Item Name</h5>
                     </div>
                     <div class="text-end">
-                        <span class="badge" style="background-color: var(--sb-gold-subtle); color: var(--sb-espresso); font-size: 0.9rem;" id="adj-current-qty">Current Stock: 0</span>
+                        <span class="badge badge-sb-warning" style="font-size: 0.9rem;" id="adj-current-qty">Current Stock: 0</span>
                         <div class="text-muted small mt-1" id="adj-current-branch">Branch: --</div>
                     </div>
                 </div>
@@ -1257,6 +1366,15 @@
                                                onkeydown="return !['e','E','+','-'].includes(event.key)"
                                                oninput="updateConstraintsFeasibilityPreview()" required>
                                         <span class="input-group-text bg-light text-muted small cp-unit-suffix">units</span>
+                                    </div>
+                                </div>
+                                <div class="col-12 col-md-6" id="cp-group-budget-limit">
+                                    <label id="cp-label-budget-limit" for="cp-budget-limit" class="form-label text-title" style="font-size: 0.82rem; font-weight: 600; margin-bottom: 0.3rem;">Max Spend Budget (Optional)</label>
+                                    <div class="input-group">
+                                        <span class="input-group-text bg-light text-muted small">₱</span>
+                                        <input type="number" step="0.01" min="0" max="99999999" id="cp-budget-limit" class="form-control"
+                                               placeholder="No limit"
+                                               onkeydown="return !['e','E','+','-'].includes(event.key)">
                                     </div>
                                 </div>
                             </div>
@@ -2020,7 +2138,7 @@
             }
 
             renderRestockQueue(data.restock_queue, data.pending_restocks);
-            
+            renderTransferTrackingTable(data.transfers || []);
             renderPrescriptiveActions(data.prescriptive_actions || [], data.ai_eval_metrics);
 
             // Hub-and-Spoke Transparency & Tab Visibility Handling
@@ -2192,9 +2310,15 @@
             const recDate = a.recommended_date || "N/A";
             const estCost = Number(a.estimated_cost || 0);
             const just = a.justification || a.impact || "Evaluated by AI constraint model.";
+            const isConflict = Boolean(a.constraint_conflict || String(a.status || '').includes('Conflict'));
             const isFlagged = String(a.status || '').includes('Flagged');
-            const leftBorder = isFlagged ? '#DC2626' : meta.borderColor;
-            const statusPillClass = isFlagged ? 'badge-sb-danger' : 'badge-sb-warning';
+            const leftBorder = (isConflict || isFlagged) ? '#DC2626' : meta.borderColor;
+            const statusPillClass = (isConflict || isFlagged) ? 'badge-sb-danger' : 'badge-sb-warning';
+            const statusLabel = isConflict ? 'Constraint Conflict — Action Blocked' : a.status;
+            const approveDisabled = isConflict ? 'disabled title="Blocked by conflicting constraints — resolve constraints or use Override"' : '';
+            const conflictNote = isConflict && a.conflict_details
+                ? `<div class="alert alert-danger py-2 px-3 small mb-2"><i class="fas fa-ban me-1"></i><strong>Conflict:</strong> ${a.conflict_details}</div>`
+                : '';
 
             return `
             <div class="col-md-6" data-directive-category="${meta.category}">
@@ -2206,8 +2330,9 @@
                             </span>
                             ${a.branch ? `<span class="badge badge-sb-neutral"><i class="fas fa-store me-1"></i>${a.branch}</span>` : ''}
                         </div>
-                        <span class="badge ${statusPillClass}">${a.status}</span>
+                        <span class="badge ${statusPillClass}">${statusLabel}</span>
                     </div>
+                    ${conflictNote}
                     <p class="fw-bold mb-2" style="color: var(--text-primary);">${a.description}</p>
 
                     <!-- Key Prescriptive Attributes -->
@@ -2229,7 +2354,7 @@
                     </div>
 
                     <div class="mt-auto d-flex flex-wrap justify-content-end gap-2 pt-2 border-top">
-                        <button class="btn btn-sm btn-sb-approve fw-semibold px-3" onclick="executePrescription(${a.id}, 'Approve')">
+                        <button class="btn btn-sm btn-sb-approve fw-semibold px-3" ${approveDisabled} onclick="executePrescription(${a.id}, 'Approve')">
                             <i class="fas fa-check me-1"></i>Approve
                         </button>
                         <button class="btn btn-sm btn-sb-neutral fw-semibold px-3" onclick="openOverrideModal(${a.id})">
@@ -2340,9 +2465,20 @@
             const data = await response.json();
             if (response.ok) {
                 const count = data.outputs ? data.outputs.length : 0;
-                const msg = data.message || `AI Analysis Complete! ${count} restock prescription(s) generated.`;
-                alert(msg);
-                await loadSCMData(); 
+                const fbBanner = document.getElementById('scm-fallback-banner');
+                if (data.fallback_used) {
+                    const noticeMsg = data.message || `Gemini AI was unavailable or timed out — deterministic rule-based recommendations (${count}) were generated automatically using historical burn rates and active constraints.`;
+                    if (fbBanner) {
+                        fbBanner.innerHTML = `<i class="fas fa-triangle-exclamation me-2"></i><span>${noticeMsg}</span>`;
+                        fbBanner.classList.remove('d-none');
+                    }
+                    alert(noticeMsg);
+                } else {
+                    if (fbBanner) fbBanner.classList.add('d-none');
+                    const msg = data.message || `AI Analysis Complete! ${count} restock prescription(s) generated.`;
+                    alert(msg);
+                }
+                await loadSCMData();
             } else {
                 alert(`AI Error: ${data.error || data.message}`);
             }
@@ -2405,6 +2541,9 @@
         }
         if (s === 'Low Stock') {
             return `<span class="badge status-badge status-low badge-sb-warning">Low Stock</span>`;
+        }
+        if (s === 'High Stock') {
+            return `<span class="badge status-badge status-instock badge-sb-info">High Stock</span>`;
         }
         if (s === 'Expiring Soon') {
             return `<span class="badge status-badge status-expiring badge-sb-expiring">Expiring Soon</span>`;
@@ -2630,11 +2769,14 @@
             if (selectedStatus === 'Expiring Soon') {
                 return Boolean(item.is_expiring_soon);
             }
+            if (selectedStatus === 'Expired') {
+                return Boolean(item.is_expired);
+            }
             if (selectedStatus === 'Low Stock') {
                 return item.status === 'Low Stock';
             }
             if (selectedStatus === 'In Stock') {
-                return item.status === 'In Stock';
+                return (item.status === 'In Stock' || item.status === 'High Stock');
             }
             return true;
         });
@@ -2874,11 +3016,14 @@
             if (status === 'Critical') {
                 return (p.status === 'Critical' || p.status === 'Out of Stock' || p.is_critical_or_oos);
             }
+            if (status === 'Expired') {
+                return Boolean(p.is_expired);
+            }
             if (status === 'Low Stock') {
                 return p.status === 'Low Stock';
             }
             if (status === 'In Stock') {
-                return p.status === 'In Stock';
+                return (p.status === 'In Stock' || p.status === 'High Stock');
             }
             return true;
         });
@@ -3728,6 +3873,10 @@
         document.getElementById('cp-max-order').value = (item && item.max_order_quantity !== undefined) ? item.max_order_quantity : 25;
         document.getElementById('cp-production-limit').value = (item && item.production_limit !== undefined && Number(item.production_limit) > 0) ? item.production_limit : 20;
         document.getElementById('cp-capacity-limit').value = (item && item.capacity_limit !== undefined) ? item.capacity_limit : 30;
+        const budgetInput = document.getElementById('cp-budget-limit');
+        if (budgetInput) {
+            budgetInput.value = (item && item.budget_limit !== null && item.budget_limit !== undefined) ? item.budget_limit : '';
+        }
 
         switchAdjustModalTab('adjust');
         updateConstraintsFeasibilityPreview();
@@ -3956,6 +4105,8 @@
             productionLimit = 20;
         }
         const capacityLimit = parseFloat(document.getElementById('cp-capacity-limit').value);
+        const rawBudget = (document.getElementById('cp-budget-limit')?.value || '').trim();
+        const budgetLimit = rawBudget === '' ? null : parseFloat(rawBudget);
 
         const leadLabel = isIngredient ? 'Supplier Lead Time' : 'Prep / Transfer Lead Time';
         const minLabel = isIngredient ? 'Minimum Order (MOQ)' : 'Min Batch / Transfer Qty';
@@ -3985,6 +4136,9 @@
         if (isNaN(capacityLimit) || capacityLimit < maxOrderQty) {
             return showErr(`${capLabel} must be greater than or equal to ${maxLabel}.`);
         }
+        if (budgetLimit !== null && (isNaN(budgetLimit) || budgetLimit < 0)) {
+            return showErr('Max Spend Budget must be empty or a non-negative amount.');
+        }
 
         const payload = {
             reorder_threshold: reorderThreshold,
@@ -3992,7 +4146,8 @@
             min_order_quantity: minOrderQty,
             max_order_quantity: maxOrderQty,
             production_limit: productionLimit,
-            capacity_limit: capacityLimit
+            capacity_limit: capacityLimit,
+            budget_limit: budgetLimit
         };
         if (branchIdVal) {
             payload.branch_id = parseInt(branchIdVal, 10);
@@ -4183,6 +4338,7 @@
         const productId = document.getElementById('transfer-product-id').value;
         const quantity = parseFloat(document.getElementById('transfer-quantity').value);
         const notes = document.getElementById('transfer-notes').value.trim();
+        const actionMode = document.getElementById('transfer-action-mode')?.value || 'dispatch';
 
         if (!destBranchId) {
             alert("Please choose a destination satellite branch.");
@@ -4203,7 +4359,7 @@
 
         const btn = document.getElementById('btn-submit-transfer');
         const origHtml = btn.innerHTML;
-        btn.innerHTML = '<i class="fas fa-spinner fa-spin me-2"></i>Dispatching Transfer...';
+        btn.innerHTML = '<i class="fas fa-spinner fa-spin me-2"></i>Processing Transfer...';
         btn.disabled = true;
 
         try {
@@ -4218,7 +4374,8 @@
                     destination_branch_id: destBranchId,
                     product_id: productId,
                     quantity: quantity,
-                    notes: notes
+                    notes: notes,
+                    action: actionMode
                 })
             });
 
@@ -4237,6 +4394,135 @@
             btn.innerHTML = origHtml;
             btn.disabled = false;
         }
+    };
+
+    window.renderTransferTrackingTable = function(transfers) {
+        const tbody = document.getElementById('transfer-tracking-tbody');
+        const countBadge = document.getElementById('transfer-tracking-count');
+        if (!tbody) return;
+        const list = Array.isArray(transfers) ? transfers : [];
+        if (countBadge) countBadge.innerText = `${list.length} transfer${list.length === 1 ? '' : 's'}`;
+        if (list.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="8" class="text-center text-muted py-4">No inter-branch transfers recorded yet.</td></tr>';
+            return;
+        }
+        const statusBadgeMap = {
+            'Pending': 'badge-sb-neutral',
+            'Dispatched': 'badge-sb-info',
+            'Received': 'badge-sb-success',
+            'Incomplete': 'badge-sb-warning',
+            'Rejected': 'badge-sb-danger',
+        };
+        const isOwnerOrAdmin = (window.currentUserRole === 'Business Owner' || window.currentUserRole === 'Admin' || window.currentUserRole === 'System Administrator' || Boolean(window.isOwner));
+        const isHubMgr = Boolean(window.isOwnerOrHub);
+
+        tbody.innerHTML = list.map(t => {
+            const st = t.status || 'Pending';
+            const badgeCls = statusBadgeMap[st] || 'badge-sb-neutral';
+            const isDestUser = Number(window.currentUserBranchId) === Number(t.destination_branch_id);
+            let btns = [];
+            if (st === 'Pending' && isHubMgr) {
+                btns.push(`<button class="btn btn-sm btn-sb-primary py-1 px-2" onclick="executeTransferAction(${t.id}, 'dispatch')"><i class="fas fa-truck me-1"></i>Dispatch</button>`);
+            }
+            if (st === 'Dispatched' && (isOwnerOrAdmin || isDestUser)) {
+                btns.push(`<button class="btn btn-sm btn-sb-approve py-1 px-2" onclick="openTransferReceiveModal(${t.id})"><i class="fas fa-check me-1"></i>Confirm Receipt</button>`);
+            }
+            if ((st === 'Pending' || st === 'Dispatched') && (isOwnerOrAdmin || isHubMgr || isDestUser)) {
+                btns.push(`<button class="btn btn-sm btn-sb-danger-soft py-1 px-2" onclick="openTransferRejectModal(${t.id})"><i class="fas fa-ban me-1"></i>Reject</button>`);
+            }
+            const recvText = t.received_quantity !== null && t.received_quantity !== undefined ? t.received_quantity : '&mdash;';
+            const reasonSub = st === 'Rejected' && t.rejection_reason
+                ? `<small class="d-block text-danger">${escapeHtml(t.rejection_reason)}</small>`
+                : '';
+
+            return `
+            <tr>
+                <td class="fw-bold tabular-nums">#${t.id}</td>
+                <td class="fw-semibold text-title">${escapeHtml(t.product_name)}</td>
+                <td><span class="badge badge-sb-neutral">${escapeHtml(t.source_branch)}</span> &rarr; <span class="badge badge-sb-neutral">${escapeHtml(t.destination_branch)}</span></td>
+                <td class="text-end tabular-nums fw-bold">${t.quantity}</td>
+                <td class="text-end tabular-nums">${recvText}</td>
+                <td><span class="badge ${badgeCls}">${escapeHtml(st)}</span>${reasonSub}</td>
+                <td class="text-muted tabular-nums">${escapeHtml(t.transfer_date)}</td>
+                <td class="text-end pe-3 text-nowrap"><div class="d-inline-flex gap-1">${btns.join('') || '<span class="text-muted">Closed</span>'}</div></td>
+            </tr>`;
+        }).join('');
+        window.cachedTransfersList = list;
+    };
+
+    window.executeTransferAction = async function(transferId, action, extra = {}) {
+        const token = localStorage.getItem('access_token');
+        try {
+            const res = await fetch(`/api/inventory/transfer/${transferId}/action/`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+                body: JSON.stringify({ action, ...extra })
+            });
+            const data = await res.json();
+            if (res.ok) {
+                alert(data.message);
+                loadSCMData();
+            } else {
+                alert(`Transfer Action Failed: ${data.error || 'Error'}`);
+            }
+        } catch (err) {
+            alert("Network Error executing transfer lifecycle update.");
+        }
+    };
+
+    window.openTransferReceiveModal = function(transferId) {
+        const t = (window.cachedTransfersList || []).find(x => Number(x.id) === Number(transferId));
+        if (!t) return;
+        document.getElementById('rx-transfer-id').value = t.id;
+        document.getElementById('rx-dispatched-qty').value = t.quantity;
+        document.getElementById('rx-transfer-label').innerText = `#${t.id}`;
+        document.getElementById('rx-product-name').innerText = t.product_name;
+        document.getElementById('rx-route-summary').innerText = `${t.source_branch} -> ${t.destination_branch} | Dispatched: ${t.quantity} units`;
+        document.getElementById('rx-received-qty').max = t.quantity;
+        document.getElementById('rx-received-qty').value = t.quantity;
+        document.getElementById('rx-notes').value = '';
+        onRxQtyChange();
+        new bootstrap.Modal(document.getElementById('transferReceiveModal')).show();
+    };
+
+    window.onRxQtyChange = function() {
+        const disp = parseFloat(document.getElementById('rx-dispatched-qty').value || 0);
+        const rx = parseFloat(document.getElementById('rx-received-qty').value || 0);
+        const reqSpan = document.getElementById('rx-notes-req');
+        const notesEl = document.getElementById('rx-notes');
+        const isShort = rx > 0 && rx < disp;
+        if (reqSpan) reqSpan.classList.toggle('d-none', !isShort);
+        if (notesEl) notesEl.required = isShort;
+    };
+
+    window.submitTransferReceive = async function(e) {
+        e.preventDefault();
+        const id = document.getElementById('rx-transfer-id').value;
+        const recvQty = parseFloat(document.getElementById('rx-received-qty').value);
+        const notes = document.getElementById('rx-notes').value.trim();
+        bootstrap.Modal.getInstance(document.getElementById('transferReceiveModal')).hide();
+        await executeTransferAction(id, 'receive', { received_quantity: recvQty, notes });
+    };
+
+    window.openTransferRejectModal = function(transferId) {
+        const t = (window.cachedTransfersList || []).find(x => Number(x.id) === Number(transferId));
+        if (!t) return;
+        document.getElementById('rej-transfer-id').value = t.id;
+        document.getElementById('rej-transfer-status').value = t.status;
+        document.getElementById('rej-transfer-label').innerText = `#${t.id}`;
+        document.getElementById('rej-reason-input').value = '';
+        const wrap = document.getElementById('rej-return-hub-wrap');
+        if (wrap) wrap.classList.toggle('d-none', t.status !== 'Dispatched');
+        new bootstrap.Modal(document.getElementById('transferRejectModal')).show();
+    };
+
+    window.submitTransferReject = async function(e) {
+        e.preventDefault();
+        const id = document.getElementById('rej-transfer-id').value;
+        const reason = document.getElementById('rej-reason-input').value.trim();
+        const retHub = document.getElementById('rej-return-hub-check')?.checked ?? true;
+        bootstrap.Modal.getInstance(document.getElementById('transferRejectModal')).hide();
+        await executeTransferAction(id, 'reject', { rejection_reason: reason, return_to_hub: retHub });
     };
 
     // ==========================================

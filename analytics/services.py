@@ -1,10 +1,15 @@
+import concurrent.futures
 import json
+import math
 import re
+import threading
 from decimal import Decimal
 from google import genai
+from google.genai import types
 from django.conf import settings
 from django.db.models import F, Q, Sum
 from inventory.models import IngredientStock, ConstraintParameter, Ingredient, BillOfMaterial, ProductStock, RestockRequest
+from inventory.utils import is_batch_expired, convert_measurement_unit
 from analytics.models import PrescriptiveOutput, ExternalVariable, ChatbotLog, ProductClassification
 from django.utils import timezone
 from datetime import timedelta
@@ -13,27 +18,46 @@ from accounts.models import Branch
 
 # Cascade through stable supported models
 AVAILABLE_GEMINI_MODELS = ['gemini-flash-lite-latest', 'gemini-flash-latest']
+_GEMINI_THREAD_STATE = threading.local()
 
-def _get_genai_client():
+
+def _get_last_gemini_model():
+    return getattr(_GEMINI_THREAD_STATE, 'last_model', '')
+
+
+def _get_genai_client(timeout_seconds=18):
     api_key = getattr(settings, 'GEMINI_API_KEY', None)
     if not api_key or api_key == 'placeholder_key':
         return None
     try:
-        return genai.Client(api_key=api_key)
+        http_opts = types.HttpOptions(timeout=int(timeout_seconds * 1000))
+        return genai.Client(api_key=api_key, http_options=http_opts)
     except Exception:
-        return None
+        try:
+            return genai.Client(api_key=api_key)
+        except Exception:
+            return None
+
 
 def _call_gemini_api(prompt, preferred_models=AVAILABLE_GEMINI_MODELS):
+    _GEMINI_THREAD_STATE.last_model = ''
     client = _get_genai_client()
     if not client:
         return None
     for model_name in preferred_models:
         try:
-            response = client.models.generate_content(
-                model=model_name,
-                contents=prompt
-            )
-            if response and response.text:
+            def _invoke():
+                return client.models.generate_content(
+                    model=model_name,
+                    contents=prompt
+                )
+
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+                future = executor.submit(_invoke)
+                response = future.result(timeout=18)
+
+            if response and getattr(response, 'text', None):
+                _GEMINI_THREAD_STATE.last_model = model_name
                 return response.text.strip()
         except Exception:
             continue
@@ -128,8 +152,95 @@ def _get_active_events_context(branch=None):
         elif ev.impact_level == 'Medium':
             multiplier = max(multiplier, 1.15)
             impact_events.append(ev.name)
+        elif ev.impact_level == 'Low':
+            multiplier = max(multiplier, 1.05)
+            impact_events.append(ev.name)
 
     return event_list, multiplier, impact_events
+
+
+def _evaluate_constraint_bounds(
+    constraint,
+    raw_qty,
+    current_stock,
+    unit_cost,
+    *,
+    is_product=False,
+    extra_upper_limits=None,
+    discrete=False,
+):
+    """
+    Evaluates supplier MOQ, max order, storage capacity headroom, production limit,
+    and purchasing budget_limit simultaneously.
+    Returns (is_conflict: bool, bounded_qty: float, conflict_details: str).
+    """
+    min_qty = float(constraint.min_order_quantity) if constraint else 0.0
+    max_order = float(constraint.max_order_quantity) if constraint else 9999.0
+    capacity_limit = float(constraint.capacity_limit) if constraint else 9999.0
+    room_available = max(0.0, capacity_limit - float(current_stock))
+
+    upper_bounds = {
+        'max_order_quantity': max_order,
+        'storage_capacity_headroom': room_available,
+    }
+    if is_product and constraint and constraint.production_limit is not None:
+        upper_bounds['production_limit'] = float(constraint.production_limit)
+
+    budget_limit = (
+        float(constraint.budget_limit)
+        if constraint and getattr(constraint, 'budget_limit', None) is not None
+        else None
+    )
+    if budget_limit is not None:
+        if float(unit_cost) > 0:
+            if discrete:
+                budget_max = float(max(0, int(budget_limit // float(unit_cost))))
+            else:
+                budget_max = math.floor((max(0.0, budget_limit) / float(unit_cost)) * 100.0) / 100.0
+        else:
+            budget_max = 9999.0
+        upper_bounds['budget_limit'] = budget_max
+
+    if extra_upper_limits:
+        for k, v in extra_upper_limits.items():
+            if v is not None:
+                upper_bounds[k] = float(v)
+
+    limiting_name, effective_upper = min(upper_bounds.items(), key=lambda kv: kv[1])
+    if discrete:
+        effective_upper = float(max(0, int(math.floor(effective_upper + 1e-9))))
+
+    reasons = []
+    if room_available <= 0.0 and constraint:
+        reasons.append(
+            f"storage capacity is full ({float(current_stock):.2f}/{capacity_limit:.2f}, headroom 0.00)"
+        )
+    if budget_limit is not None and upper_bounds.get('budget_limit', 9999.0) < max(min_qty, 0.01):
+        reasons.append(
+            f"budget ceiling (₱{budget_limit:,.2f} at ₱{float(unit_cost):,.2f}/unit allows max {upper_bounds['budget_limit']:.2f})"
+        )
+    if min_qty > effective_upper + 1e-9:
+        reasons.append(
+            f"MOQ ({min_qty:.2f}) exceeds {limiting_name.replace('_', ' ')} ({effective_upper:.2f})"
+        )
+    elif effective_upper <= 0.0:
+        reasons.append(
+            f"{limiting_name.replace('_', ' ')} ceiling is 0.00"
+        )
+
+    if reasons:
+        return True, 0.0, "Conflicting operational constraints: " + "; ".join(reasons) + "."
+
+    bounded_qty = min(max(float(raw_qty), min_qty), effective_upper)
+    if discrete:
+        bounded_qty = float(int(math.floor(bounded_qty + 1e-9)))
+    else:
+        bounded_qty = round(bounded_qty, 2)
+
+    if bounded_qty <= 0.0 and min_qty == 0.0 and effective_upper >= 1.0:
+        bounded_qty = 1.0
+
+    return False, max(0.0, bounded_qty), ""
 
 def _clean_db_text(text):
     if not text:
@@ -161,20 +272,39 @@ def _save_or_update_pending_prescription(
     justification='',
     recommended_quantity=Decimal('0.00'),
     estimated_cost=Decimal('0.00'),
+    status='Pending Review',
+    deterministic_baseline_qty=None,
+    original_recommended_quantity=None,
+    constraint_conflict=False,
+    conflict_details='',
+    generation_source='deterministic',
+    model_identifier='',
 ):
     """
-    Upsert active 'Pending Review' prescriptions in-place so repeated runs never
-    create duplicate cards and never orphan IDs collected earlier in All-Branches loops.
+    Upsert active 'Pending Review' or 'Constraint Conflict' prescriptions in-place so repeated runs
+    never create duplicate cards and never orphan IDs collected earlier in All-Branches loops.
     """
     qs = PrescriptiveOutput.objects.filter(
         branch=branch,
         output_type=output_type,
-        status='Pending Review',
+        status__in=['Pending Review', 'Constraint Conflict'],
     ).order_by('prescriptive_output_ID')
     if ingredient is not None:
         qs = qs.filter(ingredient=ingredient)
     if product is not None:
         qs = qs.filter(product=product)
+
+    rec_q = Decimal(str(recommended_quantity)).quantize(Decimal('0.01'))
+    det_baseline = (
+        Decimal(str(deterministic_baseline_qty)).quantize(Decimal('0.01'))
+        if deterministic_baseline_qty is not None
+        else rec_q
+    )
+    orig_rec = (
+        Decimal(str(original_recommended_quantity)).quantize(Decimal('0.01'))
+        if original_recommended_quantity is not None
+        else rec_q
+    )
 
     existing = qs.first()
     if existing is not None:
@@ -182,8 +312,15 @@ def _save_or_update_pending_prescription(
         existing.constraint = constraint
         existing.recommendation = recommendation
         existing.justification = justification
-        existing.recommended_quantity = recommended_quantity
+        existing.recommended_quantity = rec_q
         existing.estimated_cost = estimated_cost
+        existing.status = status
+        existing.deterministic_baseline_qty = det_baseline
+        existing.original_recommended_quantity = orig_rec
+        existing.constraint_conflict = constraint_conflict
+        existing.conflict_details = _clean_db_text(conflict_details)
+        existing.generation_source = generation_source
+        existing.model_identifier = model_identifier or ''
         existing.generated_at = timezone.now()
         existing.save(
             update_fields=[
@@ -192,6 +329,13 @@ def _save_or_update_pending_prescription(
                 'justification',
                 'recommended_quantity',
                 'estimated_cost',
+                'status',
+                'deterministic_baseline_qty',
+                'original_recommended_quantity',
+                'constraint_conflict',
+                'conflict_details',
+                'generation_source',
+                'model_identifier',
                 'generated_at',
             ]
         )
@@ -205,16 +349,22 @@ def _save_or_update_pending_prescription(
         output_type=output_type,
         recommendation=recommendation,
         justification=justification,
-        recommended_quantity=recommended_quantity,
+        recommended_quantity=rec_q,
         estimated_cost=estimated_cost,
-        status='Pending Review',
+        status=status,
+        deterministic_baseline_qty=det_baseline,
+        original_recommended_quantity=orig_rec,
+        constraint_conflict=constraint_conflict,
+        conflict_details=_clean_db_text(conflict_details),
+        generation_source=generation_source,
+        model_identifier=model_identifier or '',
     )
 
 
 def _generate_rule_based_prescriptions(branch, low_stocks, hist_consumption=None, event_multiplier=1.0, impact_events=None):
     """
     Deterministic rule-based mathematical prescription based exclusively on
-    historical daily burn rate, constraint bounds, and local event impact.
+    historical daily burn rate, constraint bounds (including budget_limit), and local event impact.
     """
     if hist_consumption is None:
         hist_consumption = _calculate_historical_ingredient_consumption(branch, days=30)
@@ -226,58 +376,95 @@ def _generate_rule_based_prescriptions(branch, low_stocks, hist_consumption=None
         ingredient = stock.ingredient
         constraint = ConstraintParameter.objects.filter(branch=branch, ingredient=ingredient).order_by('-constraint_ID').first()
         min_qty = float(constraint.min_order_quantity) if constraint else 0.0
-        max_supplier_qty = float(constraint.max_order_quantity) if constraint else 9999.0
         capacity_limit = float(constraint.capacity_limit) if constraint else 9999.0
         lead_time = float(constraint.lead_time_days) if constraint and constraint.lead_time_days else 3.0
-        
+
         current_stock = float(stock.quantity_available)
         threshold = float(stock.reorder_threshold)
-        
-        # Historical burn rate calculation
+
         ing_hist = hist_consumption.get(ingredient.ingredient_ID, {})
         daily_burn = ing_hist.get('daily_burn', 0.0)
         if daily_burn <= 0.0:
-            daily_burn = max(round(threshold / 7.0, 2), 0.50) # Fallback baseline: threshold covers ~7 days
-            
+            daily_burn = max(round(threshold / 7.0, 2), 0.50)
+
         days_remaining = round(current_stock / daily_burn, 1) if daily_burn > 0 else 0.0
-        
-        # Target: Lead time buffer + 12 days operational stock, adjusted for local events
+
         target_coverage_days = 12.0
         needed_operational = round((lead_time + target_coverage_days) * daily_burn * event_multiplier, 2)
         net_reorder = max(needed_operational - current_stock, min_qty)
-        
-        # Physical constraints
-        room_available = max(0.0, capacity_limit - current_stock)
-        bounded_qty = min(max(net_reorder, min_qty), max_supplier_qty, room_available)
-        if bounded_qty <= 0:
-            bounded_qty = max(min_qty, 1.0)
-            
+
         cost_per_unit = float(ingredient.cost_per_unit)
+        is_conflict, bounded_qty, conflict_reason = _evaluate_constraint_bounds(
+            constraint,
+            net_reorder,
+            current_stock,
+            cost_per_unit,
+            is_product=False,
+            discrete=False,
+        )
+
         estimated_cost = round(bounded_qty * cost_per_unit, 2)
         coverage_days = round(bounded_qty / daily_burn, 1) if daily_burn > 0 else target_coverage_days
-        
         event_clause = f" including a {int((event_multiplier - 1.0) * 100)}% demand surge for {', '.join(impact_events)}" if impact_events and event_multiplier > 1.0 else ""
-        justification = (
-            f"Historical daily burn rate is {daily_burn:.2f} {ingredient.measurement_unit}/day. "
-            f"Current stock of {current_stock:.2f} {ingredient.measurement_unit} provides only {days_remaining:.1f} days of operational runway "
-            f"(threshold: {threshold:.2f} {ingredient.measurement_unit}). "
-            f"Prescribed order of {bounded_qty:.2f} {ingredient.measurement_unit} provides {coverage_days:.1f} days buffer{event_clause}, "
-            f"strictly bounded within branch storage capacity ({capacity_limit:.2f} {ingredient.measurement_unit}). Estimated cost: ₱{estimated_cost:,.2f}."
-        )
-        
-        record = _save_or_update_pending_prescription(
-            branch=branch,
-            output_type='Restock Prescription',
-            ingredient=ingredient,
-            constraint=constraint,
-            recommendation=f"Procure {bounded_qty:.2f} {ingredient.measurement_unit} of {ingredient.ingredient_name} ({coverage_days:.1f} days operational buffer)",
-            justification=_clean_db_text(justification),
-            recommended_quantity=Decimal(str(round(bounded_qty, 2))),
-            estimated_cost=Decimal(str(estimated_cost)),
-        )
+
+        if is_conflict:
+            recommendation = f"Constraint Conflict for {ingredient.ingredient_name}: Manual review required before procurement"
+            justification = (
+                f"Historical daily burn rate is {daily_burn:.2f} {ingredient.measurement_unit}/day "
+                f"(current stock: {current_stock:.2f}, threshold: {threshold:.2f}). "
+                f"{conflict_reason} Resolve ConstraintParameter bounds before approving."
+            )
+            record = _save_or_update_pending_prescription(
+                branch=branch,
+                output_type='Restock Prescription',
+                ingredient=ingredient,
+                constraint=constraint,
+                recommendation=_clean_db_text(recommendation),
+                justification=_clean_db_text(justification),
+                recommended_quantity=Decimal('0.00'),
+                estimated_cost=Decimal('0.00'),
+                status='Constraint Conflict',
+                deterministic_baseline_qty=Decimal('0.00'),
+                original_recommended_quantity=Decimal('0.00'),
+                constraint_conflict=True,
+                conflict_details=conflict_reason,
+                generation_source='conflict_blocked',
+                model_identifier='deterministic-constraint-check',
+            )
+        else:
+            budget_note = (
+                f" and budget ceiling (₱{float(constraint.budget_limit):,.2f})"
+                if constraint and getattr(constraint, 'budget_limit', None) is not None
+                else ""
+            )
+            justification = (
+                f"Historical daily burn rate is {daily_burn:.2f} {ingredient.measurement_unit}/day. "
+                f"Current stock of {current_stock:.2f} {ingredient.measurement_unit} provides only {days_remaining:.1f} days of operational runway "
+                f"(threshold: {threshold:.2f} {ingredient.measurement_unit}). "
+                f"Prescribed order of {bounded_qty:.2f} {ingredient.measurement_unit} provides {coverage_days:.1f} days buffer{event_clause}, "
+                f"strictly bounded within branch storage capacity ({capacity_limit:.2f} {ingredient.measurement_unit}){budget_note}. Estimated cost: ₱{estimated_cost:,.2f}."
+            )
+            rec_dec = Decimal(str(round(bounded_qty, 2)))
+            record = _save_or_update_pending_prescription(
+                branch=branch,
+                output_type='Restock Prescription',
+                ingredient=ingredient,
+                constraint=constraint,
+                recommendation=f"Procure {bounded_qty:.2f} {ingredient.measurement_unit} of {ingredient.ingredient_name} ({coverage_days:.1f} days operational buffer)",
+                justification=_clean_db_text(justification),
+                recommended_quantity=rec_dec,
+                estimated_cost=Decimal(str(estimated_cost)),
+                status='Pending Review',
+                deterministic_baseline_qty=rec_dec,
+                original_recommended_quantity=rec_dec,
+                constraint_conflict=False,
+                conflict_details='',
+                generation_source='deterministic',
+                model_identifier='deterministic-fallback-v1',
+            )
         output_ids.append(record.prescriptive_output_ID)
-        
-    return {"status": "generated", "outputs": output_ids, "fallback": True}
+
+    return {"status": "generated", "outputs": output_ids, "fallback": True, "fallback_used": True}
 
 def _generate_satellite_prescriptions(branch, max_items=None, pending_prod_keys=None, use_ai=True):
     """
@@ -334,8 +521,10 @@ def _generate_satellite_prescriptions(branch, max_items=None, pending_prod_keys=
     boms = BillOfMaterial.objects.select_related('ingredient').all()
     recipe_costs = {}
     for b in boms:
+        b_unit = getattr(b, 'measurement_unit', None) or b.ingredient.measurement_unit
+        norm_req = float(convert_measurement_unit(b.quantity_required, b_unit, b.ingredient.measurement_unit))
         recipe_costs[b.product_id] = recipe_costs.get(b.product_id, 0.0) + (
-            float(b.quantity_required) * float(b.ingredient.cost_per_unit)
+            norm_req * float(b.ingredient.cost_per_unit)
         )
 
     output_ids = []
@@ -352,27 +541,27 @@ def _generate_satellite_prescriptions(branch, max_items=None, pending_prod_keys=
             daily_vel = max(round(threshold / 5.0, 2), 0.50)
 
         days_runway = round(current_stock / daily_vel, 1) if daily_vel > 0 else 0.0
+        unit_cost = recipe_costs.get(prod.product_ID, float(prod.price) * 0.35)
+
         if constraint:
             lead_time = float(constraint.lead_time_days or 2)
             cov_days = max(target_coverage_days, lead_time + 5.0)
-            needed = round((cov_days * daily_vel * event_multiplier) - current_stock)
-            min_qty = float(constraint.min_order_quantity)
-            max_order = float(constraint.max_order_quantity)
-            prod_limit = float(constraint.production_limit)
-            cap_limit = float(constraint.capacity_limit)
-            room_available = max(0.0, cap_limit - current_stock)
-            upper_bound = min(max_order, prod_limit, room_available)
-            recommended_qty = float(min(max(float(needed), min_qty), upper_bound))
-            if recommended_qty <= 0:
-                recommended_qty = max(min_qty, 1.0)
+            needed = float(round((cov_days * daily_vel * event_multiplier) - current_stock))
+            is_conflict, recommended_qty, conflict_reason = _evaluate_constraint_bounds(
+                constraint,
+                needed,
+                current_stock,
+                unit_cost,
+                is_product=True,
+                discrete=True,
+            )
         else:
             cov_days = target_coverage_days
             needed = round((target_coverage_days * daily_vel * event_multiplier) - current_stock)
-            recommended_qty = float(max(needed, 5.0))
-            if recommended_qty > 50.0:
-                recommended_qty = 50.0
+            recommended_qty = float(min(max(needed, 5.0), 50.0))
+            is_conflict = False
+            conflict_reason = ''
 
-        unit_cost = recipe_costs.get(prod.product_ID, float(prod.price) * 0.35)
         estimated_cost = round(recommended_qty * unit_cost, 2)
 
         data_pipeline.append({
@@ -384,8 +573,11 @@ def _generate_satellite_prescriptions(branch, max_items=None, pending_prod_keys=
             'daily_vel': daily_vel,
             'days_runway': days_runway,
             'recommended_qty': recommended_qty,
+            'deterministic_baseline_qty': recommended_qty,
             'estimated_cost': estimated_cost,
-            'unit_cost': unit_cost
+            'unit_cost': unit_cost,
+            'is_conflict': is_conflict,
+            'conflict_reason': conflict_reason,
         })
 
     # Try Gemini AI for satellite branch when requested
@@ -411,6 +603,7 @@ def _generate_satellite_prescriptions(branch, max_items=None, pending_prod_keys=
                     f"Max Order: {float(d['constraint'].max_order_quantity):.2f}, "
                     f"Prod Limit: {float(d['constraint'].production_limit):.2f}, "
                     f"Capacity: {float(d['constraint'].capacity_limit):.2f}, "
+                    f"Budget: {('₱{:,.2f}'.format(float(d['constraint'].budget_limit)) if d['constraint'].budget_limit is not None else 'Unlimited')}, "
                     f"Lead Time: {d['constraint'].lead_time_days}d]"
                     if d.get('constraint') else ""
                 )
@@ -429,6 +622,7 @@ def _generate_satellite_prescriptions(branch, max_items=None, pending_prod_keys=
 
         try:
             raw_ai_text = _call_gemini_api(prompt)
+            used_model = _get_last_gemini_model() or AVAILABLE_GEMINI_MODELS[0]
             if raw_ai_text:
                 clean_text = _clean_json_text(raw_ai_text)
                 ai_data = json.loads(clean_text)
@@ -439,36 +633,71 @@ def _generate_satellite_prescriptions(branch, max_items=None, pending_prod_keys=
                         continue
                     d_info = pipeline_by_prod_id.get(prod_obj.product_ID)
                     constraint = d_info['constraint'] if d_info else ConstraintParameter.objects.filter(branch=branch, product=prod_obj).order_by('-constraint_ID').first()
-                    qty = float(item['recommended_qty'])
-                    if constraint:
-                        curr_s = d_info['current_stock'] if d_info else 0.0
-                        min_q = float(constraint.min_order_quantity)
-                        max_q = float(constraint.max_order_quantity)
-                        prod_lim = float(constraint.production_limit)
-                        cap_lim = float(constraint.capacity_limit)
-                        room_avail = max(0.0, cap_lim - curr_s)
-                        qty = float(min(max(qty, min_q), max_q, prod_lim, room_avail))
-                        if qty <= 0:
-                            qty = max(min_q, 1.0)
-                    elif qty <= 0:
-                        qty = 5.0
-                    cost = float(item.get('estimated_cost', qty * recipe_costs.get(prod_obj.product_ID, float(prod_obj.price) * 0.35)))
-                    rec_text = _clean_db_text(f"Dispatch transfer {int(qty)} units of {prod_obj.product_name} from Ibaan (Main Hub) to {branch.name}")
-                    just_text = _clean_db_text(item.get('justification', ''))
+                    unit_c = d_info['unit_cost'] if d_info else recipe_costs.get(prod_obj.product_ID, float(prod_obj.price) * 0.35)
+                    det_base = Decimal(str(round(d_info['deterministic_baseline_qty'], 2))) if d_info else None
+                    curr_s = d_info['current_stock'] if d_info else 0.0
 
-                    record = _save_or_update_pending_prescription(
-                        branch=branch,
-                        output_type='Dispatch Transfer Prescription',
-                        product=prod_obj,
-                        constraint=constraint,
-                        recommendation=rec_text,
-                        justification=just_text,
-                        recommended_quantity=Decimal(str(round(qty, 2))),
-                        estimated_cost=Decimal(str(round(cost, 2))),
-                    )
+                    if constraint:
+                        is_conf, qty, conf_reason = _evaluate_constraint_bounds(
+                            constraint,
+                            float(item['recommended_qty']),
+                            curr_s,
+                            unit_c,
+                            is_product=True,
+                            discrete=True,
+                        )
+                    else:
+                        qty = float(int(round(float(item['recommended_qty']))))
+                        if qty <= 0:
+                            qty = 5.0
+                        is_conf = False
+                        conf_reason = ''
+
+                    if is_conf:
+                        rec_text = _clean_db_text(f"Constraint Conflict for {prod_obj.product_name}: Dispatch blocked pending constraint review")
+                        just_text = _clean_db_text(f"{conf_reason} " + item.get('justification', ''))
+                        record = _save_or_update_pending_prescription(
+                            branch=branch,
+                            output_type='Dispatch Transfer Prescription',
+                            product=prod_obj,
+                            constraint=constraint,
+                            recommendation=rec_text,
+                            justification=just_text,
+                            recommended_quantity=Decimal('0.00'),
+                            estimated_cost=Decimal('0.00'),
+                            status='Constraint Conflict',
+                            deterministic_baseline_qty=det_base or Decimal('0.00'),
+                            original_recommended_quantity=Decimal('0.00'),
+                            constraint_conflict=True,
+                            conflict_details=conf_reason,
+                            generation_source='conflict_blocked',
+                            model_identifier=used_model,
+                        )
+                    else:
+                        cost = round(qty * unit_c, 2)
+                        rec_text = _clean_db_text(f"Dispatch transfer {int(qty)} units of {prod_obj.product_name} from Ibaan (Main Hub) to {branch.name}")
+                        just_text = _clean_db_text(item.get('justification', ''))
+                        rec_dec = Decimal(str(round(qty, 2)))
+                        record = _save_or_update_pending_prescription(
+                            branch=branch,
+                            output_type='Dispatch Transfer Prescription',
+                            product=prod_obj,
+                            constraint=constraint,
+                            recommendation=rec_text,
+                            justification=just_text,
+                            recommended_quantity=rec_dec,
+                            estimated_cost=Decimal(str(cost)),
+                            status='Pending Review',
+                            deterministic_baseline_qty=det_base or rec_dec,
+                            original_recommended_quantity=rec_dec,
+                            constraint_conflict=False,
+                            conflict_details='',
+                            generation_source='gemini',
+                            model_identifier=used_model,
+                        )
                     output_ids.append(record.prescriptive_output_ID)
                 if output_ids:
-                    return {"status": "generated", "outputs": output_ids}
+                    return {"status": "generated", "outputs": output_ids, "fallback": False, "fallback_used": False}
         except Exception:
             pass # Fallback to deterministic rule-based below
 
@@ -480,33 +709,78 @@ def _generate_satellite_prescriptions(branch, max_items=None, pending_prod_keys=
         qty = d['recommended_qty']
         cost = d['estimated_cost']
         cov_d = d.get('cov_days', target_coverage_days)
-        cap_clause = f", bounded within storage capacity ({float(constraint.capacity_limit):.2f} units)" if constraint else ""
-        justification = (
-            f"Historical sales velocity is {d['daily_vel']:.1f} units/day at {branch.name}. "
-            f"Current display stock of {d['current_stock']:.0f} units provides only {d['days_runway']:.1f} days runway "
-            f"(threshold: {d['threshold']:.0f} units). "
-            f"Recommended dispatch transfer of {int(qty)} units from Ibaan Commissary secures a {cov_d:.0f}-day sales buffer{event_clause}{cap_clause}. "
-            f"Estimated commissary transfer cost: ₱{cost:,.2f}."
-        )
-        record = _save_or_update_pending_prescription(
-            branch=branch,
-            output_type='Dispatch Transfer Prescription',
-            product=prod,
-            constraint=constraint,
-            recommendation=f"Dispatch transfer {int(qty)} units of {prod.product_name} from Ibaan (Main Hub) to {branch.name}",
-            justification=_clean_db_text(justification),
-            recommended_quantity=Decimal(str(round(qty, 2))),
-            estimated_cost=Decimal(str(round(cost, 2))),
-        )
+        det_base = Decimal(str(round(d['deterministic_baseline_qty'], 2)))
+
+        if d.get('is_conflict'):
+            conf_reason = d.get('conflict_reason', 'Conflicting constraints detected.')
+            justification = (
+                f"Historical sales velocity is {d['daily_vel']:.1f} units/day at {branch.name} "
+                f"(current stock: {d['current_stock']:.0f}, threshold: {d['threshold']:.0f}). "
+                f"{conf_reason} Adjust ConstraintParameter limits before dispatching."
+            )
+            record = _save_or_update_pending_prescription(
+                branch=branch,
+                output_type='Dispatch Transfer Prescription',
+                product=prod,
+                constraint=constraint,
+                recommendation=_clean_db_text(f"Constraint Conflict for {prod.product_name}: Dispatch to {branch.name} blocked"),
+                justification=_clean_db_text(justification),
+                recommended_quantity=Decimal('0.00'),
+                estimated_cost=Decimal('0.00'),
+                status='Constraint Conflict',
+                deterministic_baseline_qty=det_base,
+                original_recommended_quantity=Decimal('0.00'),
+                constraint_conflict=True,
+                conflict_details=conf_reason,
+                generation_source='conflict_blocked',
+                model_identifier='deterministic-constraint-check',
+            )
+        else:
+            cap_clause = f", bounded within storage capacity ({float(constraint.capacity_limit):.2f} units)" if constraint else ""
+            justification = (
+                f"Historical sales velocity is {d['daily_vel']:.1f} units/day at {branch.name}. "
+                f"Current display stock of {d['current_stock']:.0f} units provides only {d['days_runway']:.1f} days runway "
+                f"(threshold: {d['threshold']:.0f} units). "
+                f"Recommended dispatch transfer of {int(qty)} units from Ibaan Commissary secures a {cov_d:.0f}-day sales buffer{event_clause}{cap_clause}. "
+                f"Estimated commissary transfer cost: ₱{cost:,.2f}."
+            )
+            rec_dec = Decimal(str(round(qty, 2)))
+            record = _save_or_update_pending_prescription(
+                branch=branch,
+                output_type='Dispatch Transfer Prescription',
+                product=prod,
+                constraint=constraint,
+                recommendation=f"Dispatch transfer {int(qty)} units of {prod.product_name} from Ibaan (Main Hub) to {branch.name}",
+                justification=_clean_db_text(justification),
+                recommended_quantity=rec_dec,
+                estimated_cost=Decimal(str(round(cost, 2))),
+                status='Pending Review',
+                deterministic_baseline_qty=det_base,
+                original_recommended_quantity=rec_dec,
+                constraint_conflict=False,
+                conflict_details='',
+                generation_source='deterministic',
+                model_identifier='deterministic-fallback-v1',
+            )
         output_ids.append(record.prescriptive_output_ID)
 
-    return {"status": "generated", "outputs": output_ids, "fallback": True}
+    return {"status": "generated", "outputs": output_ids, "fallback": True, "fallback_used": True}
 
 
-def _generate_hub_production_targets(branch, pending_prod_keys=None, max_items=4, include_high_demand=True, event_multiplier=1.0, impact_events=None):
+def _generate_hub_production_targets(
+    branch,
+    pending_prod_keys=None,
+    max_items=4,
+    include_high_demand=True,
+    event_multiplier=1.0,
+    impact_events=None,
+    max_daily_capacity=None,
+):
     """
     Generates commissary batch Production Target directives at Ibaan (Main Hub)
     prioritizing low-stock and high-demand Cakes & Pastries with configured BOMs.
+    Enforces a combined shared-pool model across shared BOM ingredients (excluding expired stock)
+    and shared daily commissary kitchen capacity.
     """
     if pending_prod_keys is None:
         pending_prod_keys = set(
@@ -554,6 +828,25 @@ def _generate_hub_production_targets(branch, pending_prod_keys=None, max_items=4
         # Fallback only if branch has no Cake/Pastry ProductStock (e.g. generic test fixture)
         selected = [ps for ps in all_with_bom if ps.quantity_available <= ps.reorder_threshold][:max_items]
 
+    # Combined Shared-Pool Resource Tracking (non-expired ingredients & aggregate daily capacity)
+    remaining_ingredients = {}
+    for istock in IngredientStock.objects.filter(branch=branch).select_related('ingredient'):
+        if is_batch_expired(istock.expiry_date):
+            remaining_ingredients[istock.ingredient_id] = 0.0
+        else:
+            remaining_ingredients[istock.ingredient_id] = max(0.0, float(istock.quantity_available))
+
+    if max_daily_capacity is not None:
+        remaining_daily_capacity = float(max_daily_capacity)
+    else:
+        branch_cp = ConstraintParameter.objects.filter(
+            branch=branch, ingredient__isnull=True, product__isnull=True
+        ).order_by('-constraint_ID').first()
+        if branch_cp and branch_cp.production_limit is not None and float(branch_cp.production_limit) > 0:
+            remaining_daily_capacity = float(branch_cp.production_limit)
+        else:
+            remaining_daily_capacity = 100.0
+
     output_ids = []
     event_clause = f" with a {int((event_multiplier - 1.0) * 100)}% surge buffer for {', '.join(impact_events)}" if impact_events and event_multiplier > 1.0 else ""
     for ps in selected:
@@ -566,18 +859,75 @@ def _generate_hub_production_targets(branch, pending_prod_keys=None, max_items=4
         p_qty = float(ps.quantity_available)
         demand_30d = sales_map.get(p.product_ID, 0.0)
         daily_demand = max(round(demand_30d / 30.0, 2), 1.0)
-        target_need = max(round((p_threshold * 2.0 + daily_demand * 3.0) * event_multiplier - p_qty), 8.0)
-        batch_qty = target_need
-        if prod_cp:
-            min_q = float(prod_cp.min_order_quantity)
-            max_batch = min(float(prod_cp.production_limit), float(prod_cp.max_order_quantity))
-            room_avail = max(0.0, float(prod_cp.capacity_limit) - p_qty)
-            batch_qty = min(max(batch_qty, min_q), max_batch, room_avail)
-            if batch_qty <= 0:
-                batch_qty = max(min_q, 1.0)
-        recipe_cost = sum(float(b.quantity_required) * float(b.ingredient.cost_per_unit) for b in boms)
+        target_need = float(max(round((p_threshold * 2.0 + daily_demand * 3.0) * event_multiplier - p_qty), 8.0))
+
+        # Compute max units permitted by remaining shared non-expired BOM ingredients
+        bom_normalized = []
+        max_by_ingredients = None
+        limiting_ingredient_name = None
+        recipe_cost = 0.0
+        for b in boms:
+            b_unit = getattr(b, 'measurement_unit', None) or b.ingredient.measurement_unit
+            req_base = float(convert_measurement_unit(b.quantity_required, b_unit, b.ingredient.measurement_unit))
+            recipe_cost += req_base * float(b.ingredient.cost_per_unit)
+            if req_base > 0:
+                avail_ing = remaining_ingredients.get(b.ingredient_id, 0.0)
+                possible_units = float(int(avail_ing // req_base))
+                if max_by_ingredients is None or possible_units < max_by_ingredients:
+                    max_by_ingredients = possible_units
+                    limiting_ingredient_name = b.ingredient.ingredient_name
+            bom_normalized.append((b, req_base))
+
+        extra_limits = {'shared_daily_kitchen_capacity': max(0.0, float(int(remaining_daily_capacity)))}
+        if max_by_ingredients is not None:
+            key_name = f"shared_ingredient_pool ({limiting_ingredient_name})"
+            extra_limits[key_name] = max_by_ingredients
+
+        is_conflict, batch_qty, conflict_reason = _evaluate_constraint_bounds(
+            prod_cp,
+            target_need,
+            p_qty,
+            recipe_cost,
+            is_product=True,
+            extra_upper_limits=extra_limits,
+            discrete=True,
+        )
+
+        if is_conflict:
+            prod_rec = _save_or_update_pending_prescription(
+                branch=branch,
+                output_type='Production Target',
+                product=p,
+                constraint=prod_cp,
+                recommendation=_clean_db_text(f"Constraint Conflict for {p.product_name}: Batch production blocked"),
+                justification=_clean_db_text(
+                    f"Commissary stock is {p_qty:.0f} units (threshold: {p_threshold:.0f} units, 30d demand: {int(demand_30d)} units). "
+                    f"{conflict_reason} Restock ingredients or adjust constraints before scheduling baking."
+                ),
+                recommended_quantity=Decimal('0.00'),
+                estimated_cost=Decimal('0.00'),
+                status='Constraint Conflict',
+                deterministic_baseline_qty=Decimal('0.00'),
+                original_recommended_quantity=Decimal('0.00'),
+                constraint_conflict=True,
+                conflict_details=conflict_reason,
+                generation_source='conflict_blocked',
+                model_identifier='deterministic-constraint-check',
+            )
+            output_ids.append(prod_rec.prescriptive_output_ID)
+            continue
+
+        # Deduct allocated batch from combined shared pools BEFORE sizing the next product
+        for b, req_base in bom_normalized:
+            if b.ingredient_id in remaining_ingredients and req_base > 0:
+                remaining_ingredients[b.ingredient_id] = max(
+                    0.0, remaining_ingredients[b.ingredient_id] - (batch_qty * req_base)
+                )
+        remaining_daily_capacity = max(0.0, remaining_daily_capacity - batch_qty)
+
         est_cost = round(batch_qty * recipe_cost, 2)
         cap_note = f", constrained within daily kitchen limit ({float(prod_cp.production_limit):.0f}) and storage capacity ({float(prod_cp.capacity_limit):.0f})" if prod_cp else ""
+        rec_dec = Decimal(str(round(batch_qty, 2)))
 
         prod_rec = _save_or_update_pending_prescription(
             branch=branch,
@@ -590,8 +940,15 @@ def _generate_hub_production_targets(branch, pending_prod_keys=None, max_items=4
                 f"Baking {int(batch_qty)} units replenishes Ibaan hub and satellite branch allocations{event_clause}{cap_note}. "
                 f"Estimated BOM ingredient production cost: ₱{est_cost:,.2f}."
             ),
-            recommended_quantity=Decimal(str(round(batch_qty, 2))),
+            recommended_quantity=rec_dec,
             estimated_cost=Decimal(str(est_cost)),
+            status='Pending Review',
+            deterministic_baseline_qty=rec_dec,
+            original_recommended_quantity=rec_dec,
+            constraint_conflict=False,
+            conflict_details='',
+            generation_source='deterministic',
+            model_identifier='deterministic-shared-pool-v1',
         )
         output_ids.append(prod_rec.prescriptive_output_ID)
     return output_ids
@@ -715,10 +1072,12 @@ def generate_restock_directive(branch):
     events_summary = json.dumps(event_list, indent=2) if event_list else "No active external events."
     
     output_ids = []
+    fallback_used = False
 
     # 3A. Raw Ingredient Procurement ('procure')
     if low_stocks:
         data_pipeline = []
+        baseline_qty_map = {}
         for stock in low_stocks:
             ingredient = stock.ingredient
             constraint = ConstraintParameter.objects.filter(branch=branch, ingredient=ingredient).order_by('-constraint_ID').first()
@@ -726,23 +1085,38 @@ def generate_restock_directive(branch):
             daily_burn = ing_hist.get('daily_burn', 0.0)
             if daily_burn <= 0.0:
                 daily_burn = max(round(float(stock.reorder_threshold) / 7.0, 2), 0.50)
-                
-            days_left = round(float(stock.quantity_available) / daily_burn, 1)
-            
+
+            curr_stock_f = float(stock.quantity_available)
+            days_left = round(curr_stock_f / daily_burn, 1)
+            lead_t = float(constraint.lead_time_days) if constraint and constraint.lead_time_days else 3.0
+            min_q = float(constraint.min_order_quantity) if constraint else 0.0
+            needed_op = round((lead_t + 12.0) * daily_burn * event_multiplier, 2)
+            raw_det = max(needed_op - curr_stock_f, min_q)
+            _, det_qty, _ = _evaluate_constraint_bounds(
+                constraint, raw_det, curr_stock_f, float(ingredient.cost_per_unit), is_product=False, discrete=False
+            )
+            baseline_qty_map[ingredient.ingredient_ID] = Decimal(str(round(det_qty, 2)))
+
+            budget_val = (
+                float(constraint.budget_limit)
+                if constraint and getattr(constraint, 'budget_limit', None) is not None
+                else None
+            )
             data_pipeline.append({
                 'Ingredient': ingredient.ingredient_name,
                 'Unit': ingredient.measurement_unit,
-                'Current_Stock': float(stock.quantity_available),
+                'Current_Stock': curr_stock_f,
                 'Reorder_Threshold': float(stock.reorder_threshold),
                 'Historical_Daily_Burn': daily_burn,
                 'Days_Runway_Remaining': days_left,
-                'Min_Supplier_Order': float(constraint.min_order_quantity) if constraint else 0.0,
+                'Min_Supplier_Order': min_q,
                 'Max_Supplier_Order': float(constraint.max_order_quantity) if constraint else 9999.0,
                 'Storage_Capacity_Limit': float(constraint.capacity_limit) if constraint else 9999.0,
-                'Lead_Time_Days': float(constraint.lead_time_days) if constraint and constraint.lead_time_days else 3.0,
+                'Budget_Limit': f"₱{budget_val:,.2f}" if budget_val is not None else "Unlimited",
+                'Lead_Time_Days': lead_t,
                 'Cost_Per_Unit': float(ingredient.cost_per_unit)
             })
-        
+
         telemetry_lines = []
         for item in data_pipeline:
             telemetry_lines.append(
@@ -752,16 +1126,17 @@ def generate_restock_directive(branch):
                 f"Runway Remaining: {item['Days_Runway_Remaining']:.1f} days, Lead Time: {item['Lead_Time_Days']:.0f} days, "
                 f"Supplier Limits: [Min: {item['Min_Supplier_Order']:.2f}, Max: {item['Max_Supplier_Order']:.2f}], "
                 f"Storage Limit: {item['Storage_Capacity_Limit']:.2f} {item['Unit']}, "
+                f"Budget Ceiling: {item['Budget_Limit']}, "
                 f"Cost/Unit: ₱{item['Cost_Per_Unit']:.2f}"
             )
         telemetry_summary = "\n".join(telemetry_lines)
-        
+
         prompt = f"""
     You are the dedicated Sweet Box Supply Chain AI for the {branch.name} branch.
     Generate realistic, measurable restock prescriptions for the following low-stock ingredients.
     
     CRITICAL GROUNDING RULES:
-    1. Base all calculations EXCLUSIVELY on the provided historical burn rates, current stock levels, and active local events.
+    1. Base all calculations EXCLUSIVELY on the provided historical burn rates, current stock levels, budget limits, and active local events.
     2. Do NOT invent ingredients, metrics, or arbitrary values.
     3. Ensure recommendations are concrete and measurable (quantified units, coverage days, estimated cost in PHP).
     4. Account for active local events (surge multiplier: {event_multiplier}x due to {', '.join(impact_events) if impact_events else 'standard seasonality'}).
@@ -780,60 +1155,85 @@ def generate_restock_directive(branch):
     - "justification": string (must reference historical daily burn rate, days runway, and local event impact)
     Do not use markdown formatting like ```json.
     """
-        
+
         try:
             raw_ai_text = _call_gemini_api(prompt)
+            used_model = _get_last_gemini_model() or AVAILABLE_GEMINI_MODELS[0]
             if not raw_ai_text:
+                fallback_used = True
                 res = _generate_rule_based_prescriptions(branch, low_stocks, hist_consumption, event_multiplier, impact_events)
                 output_ids.extend(res.get('outputs', []))
             else:
                 clean_text = _clean_json_text(raw_ai_text)
                 ai_data = json.loads(clean_text)
-                
+
                 for item in ai_data:
                     ingredient = Ingredient.objects.get(ingredient_name=item['ingredient'])
                     constraint = ConstraintParameter.objects.filter(branch=branch, ingredient=ingredient).order_by('-constraint_ID').first()
                     stock_record = IngredientStock.objects.filter(branch=branch, ingredient=ingredient).first()
-                    
+
                     raw_qty = float(item['recommended_qty'])
                     current_stock = float(stock_record.quantity_available) if stock_record else 0.0
-                    
-                    # HARD BOUNDING: Enforce physical capacity and supplier limits mathematically
-                    min_qty = float(constraint.min_order_quantity) if constraint else 0.0
-                    max_supplier_qty = float(constraint.max_order_quantity) if constraint else 9999.0
-                    capacity_limit = float(constraint.capacity_limit) if constraint else 9999.0
-                    
-                    room_available = max(0.0, capacity_limit - current_stock)
-                    absolute_max = min(max_supplier_qty, room_available)
-                    bounded_qty = min(max(raw_qty, min_qty), absolute_max)
-                    if bounded_qty <= 0:
-                        bounded_qty = max(min_qty, 1.0)
-                    
                     cost_per_unit = float(ingredient.cost_per_unit)
-                    estimated_cost = round(bounded_qty * cost_per_unit, 2)
-                    
-                    justification = item.get('justification', '')
-                    if raw_qty != bounded_qty:
-                        justification = f"(System Auto-Bounded from {raw_qty} to {bounded_qty} to obey physical capacity constraints) " + justification
-                    
-                    coverage_days = item.get('coverage_days')
-                    cov_text = f" ({coverage_days:.1f} days operational buffer)" if coverage_days else ""
-                    
-                    rec_text = _clean_db_text(f"Procure {bounded_qty:.2f} {ingredient.measurement_unit} of {ingredient.ingredient_name}{cov_text}")
-                    just_text = _clean_db_text(justification)
-                    
-                    record = _save_or_update_pending_prescription(
-                        branch=branch,
-                        output_type='Restock Prescription',
-                        ingredient=ingredient,
-                        constraint=constraint,
-                        recommendation=rec_text,
-                        justification=just_text,
-                        recommended_quantity=Decimal(str(round(bounded_qty, 2))),
-                        estimated_cost=Decimal(str(estimated_cost)),
+                    det_base = baseline_qty_map.get(ingredient.ingredient_ID, Decimal('0.00'))
+
+                    is_conflict, bounded_qty, conflict_reason = _evaluate_constraint_bounds(
+                        constraint, raw_qty, current_stock, cost_per_unit, is_product=False, discrete=False
                     )
+
+                    if is_conflict:
+                        rec_text = _clean_db_text(f"Constraint Conflict for {ingredient.ingredient_name}: Manual review required before procurement")
+                        just_text = _clean_db_text(f"{conflict_reason} " + item.get('justification', ''))
+                        record = _save_or_update_pending_prescription(
+                            branch=branch,
+                            output_type='Restock Prescription',
+                            ingredient=ingredient,
+                            constraint=constraint,
+                            recommendation=rec_text,
+                            justification=just_text,
+                            recommended_quantity=Decimal('0.00'),
+                            estimated_cost=Decimal('0.00'),
+                            status='Constraint Conflict',
+                            deterministic_baseline_qty=det_base,
+                            original_recommended_quantity=Decimal('0.00'),
+                            constraint_conflict=True,
+                            conflict_details=conflict_reason,
+                            generation_source='conflict_blocked',
+                            model_identifier=used_model,
+                        )
+                    else:
+                        estimated_cost = round(bounded_qty * cost_per_unit, 2)
+                        justification = item.get('justification', '')
+                        if abs(raw_qty - bounded_qty) > 0.01:
+                            justification = f"(System Auto-Bounded from {raw_qty} to {bounded_qty} to obey physical capacity/budget constraints) " + justification
+
+                        coverage_days = item.get('coverage_days')
+                        cov_text = f" ({coverage_days:.1f} days operational buffer)" if coverage_days else ""
+
+                        rec_text = _clean_db_text(f"Procure {bounded_qty:.2f} {ingredient.measurement_unit} of {ingredient.ingredient_name}{cov_text}")
+                        just_text = _clean_db_text(justification)
+                        rec_dec = Decimal(str(round(bounded_qty, 2)))
+
+                        record = _save_or_update_pending_prescription(
+                            branch=branch,
+                            output_type='Restock Prescription',
+                            ingredient=ingredient,
+                            constraint=constraint,
+                            recommendation=rec_text,
+                            justification=just_text,
+                            recommended_quantity=rec_dec,
+                            estimated_cost=Decimal(str(estimated_cost)),
+                            status='Pending Review',
+                            deterministic_baseline_qty=det_base,
+                            original_recommended_quantity=rec_dec,
+                            constraint_conflict=False,
+                            conflict_details='',
+                            generation_source='gemini',
+                            model_identifier=used_model,
+                        )
                     output_ids.append(record.prescriptive_output_ID)
         except Exception:
+            fallback_used = True
             res = _generate_rule_based_prescriptions(branch, low_stocks, hist_consumption, event_multiplier, impact_events)
             output_ids.extend(res.get('outputs', []))
 
@@ -859,9 +1259,9 @@ def generate_restock_directive(branch):
                 output_ids.extend(sat_res.get('outputs', []))
 
     if not output_ids:
-        return {"status": "optimal", "message": "All inventory levels are sufficient."}
+        return {"status": "optimal", "message": "All inventory levels are sufficient.", "fallback_used": fallback_used}
 
-    return {"status": "generated", "outputs": output_ids}
+    return {"status": "generated", "outputs": output_ids, "fallback_used": fallback_used}
 
 def is_sweetbox_related_query(query_text):
     """
@@ -1192,6 +1592,27 @@ def generate_sales_report(branch, user=None, user_query=None, **kwargs):
         )
         return reply
 
+    # 2B. Read-Only Enforcement Guard (never mutate stocks, prices, users, or transactions via chat)
+    mutation_pattern = re.compile(
+        r'\b(delete|drop|truncate|alter|insert|update|modify|change|set|override|approve|reject|create|remove|reset|refund)\s+'
+        r'(the\s+|a\s+|all\s+|my\s+)?'
+        r'(stock|inventory|ingredient|product|price|user|account|branch|transaction|database|table|record|prescription|order|password|target|limit)\b',
+        re.IGNORECASE,
+    )
+    if mutation_pattern.search(q_lower):
+        reply = (
+            "Read-only analytics mode: I can analyze Sweet Box sales, inventory, and BOM metrics, "
+            "but I cannot modify database records, adjust stock quantities, change prices, or execute approvals. "
+            "Please use the Supply Chain Management or Admin Panel workflows for operational changes."
+        )
+        ChatbotLog.objects.create(
+            branch=branch,
+            user=user if hasattr(user, 'user_ID') else None,
+            query_text=_clean_db_text(user_query),
+            response_text=_clean_db_text(reply),
+        )
+        return reply
+
     # 3. Multi-Module Telemetry Gathering
     now = timezone.now()
     thirty_days_ago = now - timedelta(days=30)
@@ -1499,19 +1920,21 @@ def generate_sales_report(branch, user=None, user_query=None, **kwargs):
     pending_presc_text = "\n".join(presc_lines) if presc_lines else "No pending prescriptive directives."
 
     prompt = f"""
-    You are the dedicated Sweet Box AI Executive Prescriptive & Decision-Support Analyst for {user_name} at the {branch.name} branch (Central Production Hub: {ibaan_hub.name}).
+    You are the dedicated Sweet Box AI Executive Prescriptive & Decision-Support Analyst for the {branch.name} branch (Central Production Hub: {ibaan_hub.name}).
     
-    CRITICAL DECISION-SUPPORT & HALLUCINATION PREVENTION GUIDELINES:
-    1. Base your answer on the historical sales telemetry, Bill of Materials (BOM) allocations, ingredient inventory, branch comparisons, and local events provided below.
-    2. NEVER refuse legitimate business, production, recipe, inventory, or operational questions with "The requested data is not recorded in our current Sweet Box database records". All telemetry below is authentic Sweet Box production data. Only decline queries if they are completely unrelated to business, retail, food service, baking, or Sweet Box operations.
-    3. INGREDIENT & PRODUCTION RECOMMENDATION PROTOCOL:
-       When the user asks for a production recommendation based on an ingredient (e.g., "give me a production recommendation based on all purpose flour" or any other ingredient):
-       a. State the exact current stock of that ingredient at Ibaan (Main Hub Commissary), its measurement unit, unit cost, and reorder threshold, noting how much safe usable stock (quantity_available - reorder_threshold) is available before triggering a low-stock alert.
-       b. List the top-selling products in the database that require that ingredient in their Bill of Materials (BOM), citing each product's exact BOM deduction per unit, retail price, and recent 30-day sales velocity.
-       c. Provide a concrete, mathematically feasible production batch plan (exact unit numbers per cake/pastry to produce today) that stays within the safe usable stock and production limits, prioritizing high-velocity/high-margin items and satellite branch display needs.
-       d. State the exact post-production remaining ingredient balance and whether a restock order should be queued immediately.
-    4. CITE active Local Events & External Variables whenever explaining customer demand trends, sales variations, or seasonal volume.
-    5. Format responses with clean Markdown headers, bullet points, bold product names, and tabular numbers for executive clarity.
+    CRITICAL DECISION-SUPPORT, ZERO-PII & HALLUCINATION PREVENTION GUIDELINES:
+    1. Base your answer strictly on the aggregated historical sales telemetry, Bill of Materials (BOM) allocations, ingredient inventory, branch comparisons, and local events provided below.
+    2. NEVER output, request, or invent personal identifiable information (PII such as staff emails, phone numbers, OTPs, or passwords). Only aggregate enterprise metrics are supplied.
+    3. Keep answers concise and structured: use short Markdown bullet points (max 5-7 concise bullets unless a detailed production plan is requested), bold product/branch names, and exact tabular numbers.
+    4. If a specific figure requested by the user is absent from the telemetry below, explicitly state that it is not recorded in the provided telemetry rather than guessing or fabricating values.
+    5. NEVER refuse legitimate business, production, recipe, inventory, or operational questions when telemetry exists below.
+    6. INGREDIENT & PRODUCTION RECOMMENDATION PROTOCOL:
+       When the user asks for a production recommendation based on an ingredient:
+       a. State current stock at Ibaan Commissary, unit, cost, reorder threshold, and safe usable stock (quantity_available - reorder_threshold).
+       b. List top-selling products requiring that ingredient, citing exact BOM deduction per unit, retail price, and 30-day sales velocity.
+       c. Provide a concrete feasible production batch plan staying within safe usable stock and production limits, prioritizing high-velocity/high-margin items and satellite branch needs.
+       d. State post-production remaining balance and whether a restock order should be queued.
+    7. CITE active Local Events & External Variables whenever explaining demand trends, sales variations, or seasonal volume.
 
     ACTIVE LOCAL EVENTS & EXTERNAL VARIABLES:
     {var_context}

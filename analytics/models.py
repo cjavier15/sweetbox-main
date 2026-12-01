@@ -15,13 +15,24 @@ class PrescriptiveOutput(models.Model):
     justification = models.TextField() 
     
     recommended_quantity = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    deterministic_baseline_qty = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    original_recommended_quantity = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
     recommended_date = models.DateField(null=True, blank=True)
     estimated_cost = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
     
-    # Tracks managerial approval workflow: 'Pending Review', 'Approved', 'Overridden', 'Expired'
+    # Tracks managerial approval workflow: 'Pending Review', 'Approved', 'Overridden', 'Rejected', 'Constraint Conflict', 'Expired'
     status = models.CharField(max_length=50, default='Pending Review') 
     is_overridden = models.BooleanField(default=False)
     override_reason = models.TextField(null=True, blank=True)
+    constraint_conflict = models.BooleanField(default=False)
+    conflict_details = models.TextField(blank=True, default='')
+    generation_source = models.CharField(max_length=40, default='gemini')
+    model_identifier = models.CharField(max_length=64, blank=True, default='')
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name='reviewed_prescriptions'
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
     
     generated_at = models.DateTimeField(auto_now_add=True)
     expired_at = models.DateTimeField(null=True, blank=True)
@@ -76,6 +87,7 @@ class KPIRecord(models.Model):
     gmroi = models.DecimalField(max_digits=10, decimal_places=2) # Gross Margin Return on Investment
     gross_margin = models.DecimalField(max_digits=12, decimal_places=2)
     total_revenue = models.DecimalField(max_digits=15, decimal_places=2)
+    inventory_value = models.DecimalField(max_digits=14, decimal_places=2, default=0.00)
     dead_stock_value = models.DecimalField(max_digits=12, decimal_places=2)
     stockout_count = models.IntegerField(default=0)
     

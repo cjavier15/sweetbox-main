@@ -426,6 +426,26 @@
 </div>
 
 <div class="row g-3">
+    <!-- Interrupted Checkout Recovery Banner -->
+    <div class="col-12 d-none" id="pending-checkout-banner">
+        <div class="alert alert-warning d-flex flex-wrap align-items-center justify-content-between gap-2 mb-0 shadow-sm">
+            <div class="d-flex align-items-center gap-2 min-w-0">
+                <i class="fas fa-wifi fs-5"></i>
+                <div>
+                    <strong class="d-block">Connection Interrupted — Pending Checkout Saved</strong>
+                    <small id="pending-checkout-summary">A checkout attempt is queued for safe idempotent recovery.</small>
+                </div>
+            </div>
+            <div class="d-flex align-items-center gap-2 flex-shrink-0">
+                <button type="button" class="btn btn-sm btn-sb-approve fw-bold" id="btn-retry-pending-checkout" onclick="retryPendingCheckout()">
+                    <i class="fas fa-rotate-right me-1"></i> Retry Pending Checkout
+                </button>
+                <button type="button" class="btn btn-sm btn-sb-danger-soft fw-bold" onclick="discardPendingCheckout()">
+                    <i class="fas fa-times me-1"></i> Discard
+                </button>
+            </div>
+        </div>
+    </div>
     <!-- Left Panel: Product Grid -->
     <div class="col-12 col-lg-8" id="pos-product-col">
         <div class="card sb-card border-0 h-100 shadow-sm">
@@ -687,12 +707,73 @@
                                 <th>Payment</th>
                                 <th>Time</th>
                                 <th>Status</th>
+                                <th>Disposition / Reason</th>
+                                <th>Action</th>
                             </tr>
                         </thead>
                         <tbody id="history-table-body">
-                            <tr><td colspan="7" class="text-center text-muted py-4">Loading transactions...</td></tr>
+                            <tr><td colspan="9" class="text-center text-muted py-4">Loading transactions...</td></tr>
                         </tbody>
                     </table>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- 4. Process Refund Modal (Mandatory Reason & Physical Stock Disposition) -->
+<div class="modal fade" id="refundModal" tabindex="-1" aria-labelledby="refundModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-fullscreen-sm-down">
+        <div class="modal-content border-0 shadow-lg">
+            <div class="modal-header bg-dark">
+                <h5 class="modal-title fw-bold text-white d-flex align-items-center gap-2" id="refundModalLabel">
+                    <i class="fas fa-undo text-gold"></i> Process Refund (<span id="refund-modal-txn-label">TXN-</span>)
+                </h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body p-3 p-md-4" style="background-color: var(--bg-canvas);">
+                <input type="hidden" id="refund-txn-id">
+                <div class="alert alert-warning small mb-3">
+                    <i class="fas fa-shield-halved me-1"></i>
+                    Financial reversal permanently marks the transaction <strong>Refunded</strong> and logs an immutable audit entry.
+                </div>
+
+                <div class="mb-3">
+                    <label for="refund-reason-input" class="form-label fw-bold text-title small">
+                        Reason for Refund <span class="text-danger">*</span>
+                    </label>
+                    <textarea id="refund-reason-input" class="form-control" rows="2" maxlength="300" required
+                              placeholder="Enter mandatory refund reason (e.g., Wrong item prepared, customer request, damaged packaging)..."></textarea>
+                    <div class="d-flex flex-wrap gap-1 mt-2">
+                        <button type="button" class="btn btn-sm btn-sb-neutral py-0 px-2" style="font-size: 0.72rem;" onclick="document.getElementById('refund-reason-input').value='Customer returned unopened pre-made item'">Unopened return</button>
+                        <button type="button" class="btn btn-sm btn-sb-neutral py-0 px-2" style="font-size: 0.72rem;" onclick="document.getElementById('refund-reason-input').value='Order preparation error (consumed/opened)'">Prep error</button>
+                        <button type="button" class="btn btn-sm btn-sb-neutral py-0 px-2" style="font-size: 0.72rem;" onclick="document.getElementById('refund-reason-input').value='Quality issue / perishable spoilage'">Quality / Spoiled</button>
+                    </div>
+                </div>
+
+                <div class="p-3 rounded border mb-3" style="background-color: var(--bg-surface);">
+                    <label class="form-label fw-bold text-title small d-block mb-2">
+                        <i class="fas fa-boxes-stacked me-1" style="color: var(--accent-primary);"></i> Physical Stock Disposition (Food Safety)
+                    </label>
+                    <div class="form-check mb-2">
+                        <input class="form-check-input" type="radio" name="refund-restock-choice" id="refund-restock-false" value="false" checked>
+                        <label class="form-check-label small" for="refund-restock-false" style="color: var(--text-primary);">
+                            <strong>Do NOT restock</strong> (Opened / Consumed / Perishable Food &mdash; Financial Reversal Only)
+                        </label>
+                    </div>
+                    <div class="form-check">
+                        <input class="form-check-input" type="radio" name="refund-restock-choice" id="refund-restock-true" value="true">
+                        <label class="form-check-label small" for="refund-restock-true" style="color: var(--text-primary);">
+                            <strong>Return Unopened Pre-Made Items</strong> to Sellable Inventory (Cakes/Pastries only; raw ingredients never restored)
+                        </label>
+                    </div>
+                </div>
+
+                <div class="d-flex justify-content-end gap-2">
+                    <button type="button" class="btn btn-sb-neutral fw-semibold" data-bs-dismiss="modal">Cancel</button>
+                    <button type="button" class="btn btn-sb-danger-soft fw-bold" id="btn-submit-refund" onclick="submitRefundModal()">
+                        <i class="fas fa-check-circle me-1"></i> Confirm Refund
+                    </button>
                 </div>
             </div>
         </div>
@@ -707,16 +788,122 @@
     let splitCash = 0;
     let splitEwallet = 0;
     let cashChange = 0;
+    let posUserContext = { user_id: 'anon', branch_id: '0' };
+    let currentCheckoutIdempotencyKey = null;
+    const PENDING_CHECKOUTS_STORAGE_KEY = 'sweetbox_pending_checkouts';
     
     // Live Clock functionality
     setInterval(() => {
         document.getElementById('live-clock').innerText = new Date().toLocaleTimeString('en-US', { hour12: true });
     }, 1000);
 
+    function getCartStorageKey() {
+        return `sweetbox_pos_cart_${posUserContext.branch_id}_${posUserContext.user_id}`;
+    }
+
+    function generateIdempotencyKey() {
+        if (window.crypto && typeof window.crypto.randomUUID === 'function') {
+            return window.crypto.randomUUID();
+        }
+        return `sb-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
+    }
+
+    function saveCartToStorage() {
+        try {
+            const selEl = document.getElementById('discount-selector');
+            const idInput = document.getElementById('discount-id-count');
+            const state = {
+                cart: cart,
+                discount_type: selEl ? selEl.value : 'none',
+                discount_id_count: idInput ? idInput.value : '1',
+                saved_at: Date.now()
+            };
+            localStorage.setItem(getCartStorageKey(), JSON.stringify(state));
+        } catch (e) {}
+    }
+
+    function restoreCartFromStorage() {
+        try {
+            const raw = localStorage.getItem(getCartStorageKey());
+            if (!raw) return;
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed.cart) && parsed.cart.length > 0) {
+                cart = parsed.cart;
+                const selEl = document.getElementById('discount-selector');
+                if (selEl && parsed.discount_type) selEl.value = parsed.discount_type;
+                const idInput = document.getElementById('discount-id-count');
+                if (idInput && parsed.discount_id_count) idInput.value = parsed.discount_id_count;
+                updateCartUI();
+            }
+        } catch (e) {}
+    }
+
+    function getPendingCheckouts() {
+        try {
+            const raw = localStorage.getItem(PENDING_CHECKOUTS_STORAGE_KEY);
+            const arr = raw ? JSON.parse(raw) : [];
+            return Array.isArray(arr) ? arr : [];
+        } catch (e) {
+            return [];
+        }
+    }
+
+    function savePendingCheckout(entry) {
+        try {
+            const existing = getPendingCheckouts().filter(x => x.idempotency_key !== entry.idempotency_key);
+            existing.unshift(entry);
+            localStorage.setItem(PENDING_CHECKOUTS_STORAGE_KEY, JSON.stringify(existing.slice(0, 10)));
+            renderPendingCheckoutBanner();
+        } catch (e) {}
+    }
+
+    function removePendingCheckout(key) {
+        try {
+            const filtered = getPendingCheckouts().filter(x => x.idempotency_key !== key);
+            localStorage.setItem(PENDING_CHECKOUTS_STORAGE_KEY, JSON.stringify(filtered));
+            renderPendingCheckoutBanner();
+        } catch (e) {}
+    }
+
+    function renderPendingCheckoutBanner() {
+        const banner = document.getElementById('pending-checkout-banner');
+        const summary = document.getElementById('pending-checkout-summary');
+        if (!banner || !summary) return;
+        const pending = getPendingCheckouts();
+        if (pending.length === 0) {
+            banner.classList.add('d-none');
+            return;
+        }
+        const latest = pending[0];
+        const total = Number(latest.payload?.total_amount || 0);
+        const count = Array.isArray(latest.payload?.items) ? latest.payload.items.reduce((s, i) => s + Number(i.quantity || 0), 0) : 0;
+        summary.innerText = `Pending Order: ${count} item(s) · ₱${total.toFixed(2)} via ${latest.payload?.payment_method || 'Cash'} (Key: ${String(latest.idempotency_key).slice(0, 8)}...)`;
+        banner.classList.remove('d-none');
+    }
+
+    window.addEventListener('online', () => {
+        const pending = getPendingCheckouts();
+        if (pending.length > 0 && typeof window.showSweetAlert === 'function') {
+            window.showSweetAlert('Internet connection restored! Click "Retry Pending Checkout" to recover or complete your pending transaction.', 'warning', 'Connection Restored');
+        }
+        renderPendingCheckoutBanner();
+    });
+
     // Initial Load
     document.addEventListener("DOMContentLoaded", async () => {
         await fetchUserContext();
         await loadProducts();
+        restoreCartFromStorage();
+        renderPendingCheckoutBanner();
+
+        const paymentModalEl = document.getElementById('paymentModal');
+        if (paymentModalEl) {
+            paymentModalEl.addEventListener('show.bs.modal', () => {
+                if (!currentCheckoutIdempotencyKey) {
+                    currentCheckoutIdempotencyKey = generateIdempotencyKey();
+                }
+            });
+        }
     });
 
     async function fetchUserContext() {
@@ -732,6 +919,10 @@
                 if (response.ok) data = await response.json();
             }
             if (!data) return;
+            posUserContext = {
+                user_id: data.user_id || 'anon',
+                branch_id: data.branch_id || '0'
+            };
             const cashierEl = document.getElementById('cashier-name');
             if (cashierEl) cashierEl.innerText = data.name;
             const receiptCashierEl = document.getElementById('receipt-cashier');
@@ -1313,10 +1504,12 @@
 
     function clearCart() {
         cart = [];
+        currentCheckoutIdempotencyKey = null;
         const selEl = document.getElementById('discount-selector');
         if (selEl) selEl.value = 'none';
         const idInput = document.getElementById('discount-id-count');
         if (idInput) idInput.value = '1';
+        try { localStorage.removeItem(getCartStorageKey()); } catch (e) {}
         updateCartUI();
     }
 
@@ -1338,7 +1531,7 @@
             const itemTotal = item.price * item.quantity;
             const discUnits = billing.itemDiscountCounts[idx] || 0;
             const discBadgeHtml = discUnits > 0
-                ? `<span class="badge bg-warning-subtle text-dark border border-warning-subtle ms-1" style="font-size: 0.66rem; padding: 2px 6px;">20% Off${item.quantity > 1 ? ` (${discUnits}/${item.quantity})` : ''}</span>`
+                ? `<span class="badge badge-sb-warning ms-1" style="font-size: 0.66rem; padding: 2px 6px;">20% Off${item.quantity > 1 ? ` (${discUnits}/${item.quantity})` : ''}</span>`
                 : '';
 
             list.innerHTML += `
@@ -1352,7 +1545,7 @@
                         <span class="fw-bold tabular-nums px-1">${item.quantity}</span>
                         <button class="qty-btn" onclick="updateQty(${item.product_id}, 1)">+</button>
                     </div>
-                    <div class="fw-bold tabular-nums text-end ps-2" style="width: 75px; color: var(--sb-espresso);">₱${itemTotal.toFixed(2)}</div>
+                    <div class="fw-bold tabular-nums text-end ps-2" style="width: 75px; color: var(--text-primary);">₱${itemTotal.toFixed(2)}</div>
                 </div>`;
         });
 
@@ -1395,6 +1588,11 @@
         if (floatBar) {
             const isMenuVisible = productCol && !productCol.classList.contains('d-none');
             floatBar.style.display = (totalItems > 0 && isMenuVisible && window.innerWidth < 992) ? 'flex' : 'none';
+        }
+        if (cart.length > 0) {
+            saveCartToStorage();
+        } else {
+            try { localStorage.removeItem(getCartStorageKey()); } catch (e) {}
         }
     }
 
@@ -1547,58 +1745,89 @@
             confirmBtn.disabled = true;
             confirmBtn.innerHTML = '<i class="fas fa-spinner fa-spin me-2"></i>Processing Payment...';
         }
-        
+
+        if (!currentCheckoutIdempotencyKey) {
+            currentCheckoutIdempotencyKey = generateIdempotencyKey();
+        }
+        const idemKey = currentCheckoutIdempotencyKey;
+        const tenderedVal = currentPaymentMethod === 'Cash'
+            ? (parseFloat(document.getElementById('cash-tendered').value) || 0)
+            : null;
+        const checkoutPayload = {
+            idempotency_key: idemKey,
+            total_amount: totalAmount,
+            amount_tendered: tenderedVal,
+            discount_type: isPwd ? "Senior / PWD (20%)" : "",
+            discount_amount: discountAmount,
+            discount_id_count: isPwd ? billing.idCount : 1,
+            payment_method: finalPaymentMethod,
+            reference_number: (currentPaymentMethod === 'E-Wallet' || currentPaymentMethod === 'Split Payment') ? refNumber : null,
+            items: cart.map(i => ({ product_id: i.product_id, quantity: i.quantity, unit_price: i.price }))
+        };
+        const cartSnapshot = cart.map(i => ({ ...i }));
+        const discCountsSnapshot = [...billing.itemDiscountCounts];
+        const discNote = isPwd ? `Senior/PWD (${billing.idCount} ID: ${billing.bevDiscountedCount} drink, ${billing.foodDiscountedCount} food)` : '';
+
         try {
             const response = await fetch('/api/pos/checkout/', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-                body: JSON.stringify({ 
-                    total_amount: totalAmount,
-                    discount_type: isPwd ? "Senior / PWD (20%)" : "",
-                    discount_amount: discountAmount,
-                    discount_id_count: isPwd ? billing.idCount : 1,
-                    payment_method: finalPaymentMethod,
-                    reference_number: (currentPaymentMethod === 'E-Wallet' || currentPaymentMethod === 'Split Payment') ? refNumber : null,
-                    items: cart.map(i => ({ product_id: i.product_id, quantity: i.quantity, unit_price: i.price }))
-                })
+                body: JSON.stringify(checkoutPayload)
             });
-            
+
+            if (response.status >= 502 && response.status <= 504) {
+                throw new Error("Gateway interruption");
+            }
+
             const data = await response.json();
-            
+
             if (response.ok) {
+                removePendingCheckout(idemKey);
                 bootstrap.Modal.getOrCreateInstance(document.getElementById('paymentModal')).hide();
-                
+
                 const serverSubtotal = data.subtotal_amount !== undefined ? Number(data.subtotal_amount) : subtotal;
                 const serverDiscount = data.discount_amount !== undefined ? Number(data.discount_amount) : discountAmount;
                 const serverTotal = data.total_amount !== undefined ? Number(data.total_amount) : totalAmount;
-                const bevCnt = data.beverages_discounted !== undefined ? data.beverages_discounted : billing.bevDiscountedCount;
-                const foodCnt = data.food_discounted !== undefined ? data.food_discounted : billing.foodDiscountedCount;
-                const discNote = isPwd ? `Senior/PWD (${billing.idCount} ID: ${bevCnt} drink, ${foodCnt} food)` : '';
 
-                // Pass the DETAILED string & server totals to the receipt UI
-                generateReceipt(data.transaction_ID, serverSubtotal, serverDiscount, serverTotal, receiptPaymentDetails, billing.itemDiscountCounts, discNote);
+                generateReceipt(data.transaction_ID, serverSubtotal, serverDiscount, serverTotal, receiptPaymentDetails, discCountsSnapshot, discNote, cartSnapshot);
                 new bootstrap.Modal(document.getElementById('receiptModal')).show();
-                
+                if (data.recovered && typeof window.showSweetAlert === 'function') {
+                    window.showSweetAlert(`Recovered original receipt TXN-${data.transaction_ID} without duplicate deduction.`, 'info', 'Checkout Recovered');
+                }
+
                 // Reset Cart & Discount UI cleanly
                 clearCart();
-                
+                loadProducts();
+
                 // Reset all payment inputs cleanly for the next customer
                 document.getElementById('cash-tendered').value = '';
                 document.getElementById('cash-change-display').innerText = 'Change: ₱0.00';
                 document.getElementById('cash-change-display').classList.replace('text-danger', 'text-success');
-                
+
                 document.getElementById('ewallet-reference').value = '';
                 validateEwalletRef();
-                
+
                 document.getElementById('cash-portion').value = '';
                 document.getElementById('ewallet-portion-display').innerText = 'E-Wallet Portion: ₱0.00';
                 document.getElementById('ewallet-portion-display').classList.replace('text-danger', 'text-primary');
             } else {
-                // Catch backend rejections so the UI displays the exact error message
+                // Server rejected business rule (insufficient stock, validation) — do not keep as network-pending
+                currentCheckoutIdempotencyKey = null;
                 alert(`Transaction Failed: ${data.error || "Unknown error"}`);
             }
-        } catch (error) { 
-            alert("Network Error Processing Payment. Please check connection."); 
+        } catch (error) {
+            savePendingCheckout({
+                idempotency_key: idemKey,
+                payload: checkoutPayload,
+                cartSnapshot: cartSnapshot,
+                itemDiscountCounts: discCountsSnapshot,
+                discountNote: discNote,
+                receiptPaymentDetails: receiptPaymentDetails,
+                billing: { subtotal, discountAmount, total },
+                createdAt: new Date().toISOString()
+            });
+            bootstrap.Modal.getOrCreateInstance(document.getElementById('paymentModal')).hide();
+            alert("Connection interrupted — pending checkout saved safely. Click 'Retry Pending Checkout' to resume or recover the receipt.");
         } finally {
             if (confirmBtn) {
                 confirmBtn.disabled = false;
@@ -1607,13 +1836,69 @@
         }
     }
 
+    async function retryPendingCheckout() {
+        const pending = getPendingCheckouts();
+        if (pending.length === 0) return;
+        const entry = pending[0];
+        const token = localStorage.getItem('access_token');
+        const btn = document.getElementById('btn-retry-pending-checkout');
+        const origHtml = btn ? btn.innerHTML : '';
+        if (btn) {
+            btn.disabled = true;
+            btn.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i>Retrying...';
+        }
+        try {
+            const response = await fetch('/api/pos/checkout/', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+                body: JSON.stringify(entry.payload)
+            });
+            const data = await response.json();
+            if (response.ok) {
+                removePendingCheckout(entry.idempotency_key);
+                const serverSubtotal = data.subtotal_amount !== undefined ? Number(data.subtotal_amount) : Number(entry.billing?.subtotal || 0);
+                const serverDiscount = data.discount_amount !== undefined ? Number(data.discount_amount) : Number(entry.billing?.discountAmount || 0);
+                const serverTotal = data.total_amount !== undefined ? Number(data.total_amount) : Number(entry.billing?.total || 0);
+                generateReceipt(
+                    data.transaction_ID,
+                    serverSubtotal,
+                    serverDiscount,
+                    serverTotal,
+                    entry.receiptPaymentDetails || entry.payload?.payment_method || 'Cash',
+                    entry.itemDiscountCounts || [],
+                    entry.discountNote || '',
+                    entry.cartSnapshot || []
+                );
+                new bootstrap.Modal(document.getElementById('receiptModal')).show();
+                clearCart();
+                loadProducts();
+            } else {
+                alert(`Pending Checkout Failed: ${data.error || "Unknown error"}`);
+            }
+        } catch (err) {
+            alert("Still unable to reach the server. Your pending checkout remains safely queued.");
+        } finally {
+            if (btn) {
+                btn.disabled = false;
+                btn.innerHTML = origHtml;
+            }
+        }
+    }
 
-    function generateReceipt(txnId, subtotal, discount, total, method, itemDiscountCounts = [], discountNote = '') {
+    function discardPendingCheckout() {
+        const pending = getPendingCheckouts();
+        if (pending.length === 0) return;
+        removePendingCheckout(pending[0].idempotency_key);
+        currentCheckoutIdempotencyKey = null;
+    }
+
+    function generateReceipt(txnId, subtotal, discount, total, method, itemDiscountCounts = [], discountNote = '', itemsSnapshot = null) {
         document.getElementById('receipt-txn').innerText = `TXN-${txnId}`;
         document.getElementById('receipt-date').innerText = new Date().toLocaleString();
-        
+        const itemsList = Array.isArray(itemsSnapshot) ? itemsSnapshot : cart;
+
         const itemsContainer = document.getElementById('receipt-items');
-        itemsContainer.innerHTML = cart.map((i, idx) => {
+        itemsContainer.innerHTML = itemsList.map((i, idx) => {
             const dUnits = itemDiscountCounts[idx] || 0;
             const dTag = dUnits > 0 ? ` <small class="text-danger">(-20% ×${dUnits})</small>` : '';
             return `
@@ -1647,69 +1932,96 @@
     async function fetchHistory() {
         const token = localStorage.getItem('access_token');
         const tbody = document.getElementById('history-table-body');
-        
-        // Added Action column to the table header dynamically if not present
-        const theadRow = tbody.previousElementSibling.querySelector('tr');
-        if (!theadRow.innerHTML.includes('Action')) {
-            theadRow.innerHTML += '<th>Action</th>';
-        }
 
         try {
-            const response = await fetch('/api/pos/transactions/', { headers: { 'Authorization': `Bearer ${token}` } });
+            const response = await fetch('/api/pos/transactions/?include_refunded=true', { headers: { 'Authorization': `Bearer ${token}` } });
             const data = await response.json();
-            
+
             tbody.innerHTML = data.map(t => {
                 const isCompleted = t.transaction_status === 'Completed';
                 const badgeClass = isCompleted ? 'badge-sb-success' : 'badge-sb-danger';
-                const actionBtn = isCompleted 
-                    ? `<button class="btn btn-sm btn-sb-danger-soft fw-bold" onclick="processRefund(${t.transaction_ID}, this)"><i class="fas fa-undo me-1"></i>Refund</button>`
+                const pmName = t.payment_method || 'Cash';
+                const dispBadge = isCompleted
+                    ? '<span class="text-muted small">&mdash;</span>'
+                    : (t.refund_restocked
+                        ? '<span class="badge badge-sb-info">Restocked</span>'
+                        : '<span class="badge badge-sb-warning">Financial Only</span>');
+                const reasonHtml = !isCompleted && t.refund_reason
+                    ? `<small class="d-block text-muted mt-1 text-wrap" style="max-width: 220px;">${escapeHtml(t.refund_reason)}</small>`
+                    : '';
+                const actionBtn = isCompleted
+                    ? `<button class="btn btn-sm btn-sb-danger-soft fw-bold" onclick="openRefundModal(${t.transaction_ID})"><i class="fas fa-undo me-1"></i>Refund</button>`
                     : `<span class="badge badge-sb-neutral">Refunded</span>`;
 
                 return `
                 <tr>
                     <td class="fw-bold text-muted tabular-nums">TXN-${t.transaction_ID}</td>
                     <td>Branch ID: ${t.branch}</td>
-                    <td class="fw-bold tabular-nums" style="color: var(--sb-espresso);">₱${parseFloat(t.total_amount).toFixed(2)}</td>
+                    <td class="fw-bold tabular-nums" style="color: var(--text-primary);">₱${parseFloat(t.total_amount).toFixed(2)}</td>
                     <td class="text-danger tabular-nums">${parseFloat(t.discount_amount) > 0 ? `-₱${parseFloat(t.discount_amount).toFixed(2)}` : '-'}</td>
-                    <td><span class="badge" style="background-color: var(--sb-gold-subtle); color: var(--sb-espresso);">${t.payment_method || 'Logged'}</span></td>
+                    <td><span class="badge badge-sb-neutral">${escapeHtml(pmName)}</span></td>
                     <td class="small text-muted tabular-nums">${new Date(t.transaction_date).toLocaleString()}</td>
-                    <td><span class="status-badge ${badgeClass}">${t.transaction_status}</span></td>
+                    <td><span class="badge ${badgeClass}">${escapeHtml(t.transaction_status)}</span></td>
+                    <td>${dispBadge}${reasonHtml}</td>
                     <td>${actionBtn}</td>
                 </tr>`;
             }).join('');
-        } catch (error) { tbody.innerHTML = '<tr><td colspan="8" class="text-danger text-center">Failed to load history</td></tr>'; }
+        } catch (error) { tbody.innerHTML = '<tr><td colspan="9" class="text-danger text-center">Failed to load history</td></tr>'; }
     }
 
-    async function processRefund(txnId, btn) {
-        if (!confirm(`CRITICAL WARNING:\n\nAre you sure you want to refund TXN-${txnId}?\nThis action will permanently mark the transaction as refunded and restock finished inventory. This cannot be undone.`)) {
+    function openRefundModal(txnId) {
+        document.getElementById('refund-txn-id').value = txnId;
+        document.getElementById('refund-modal-txn-label').innerText = `TXN-${txnId}`;
+        document.getElementById('refund-reason-input').value = '';
+        const noRestockRadio = document.getElementById('refund-restock-false');
+        if (noRestockRadio) noRestockRadio.checked = true;
+        new bootstrap.Modal(document.getElementById('refundModal')).show();
+    }
+
+    async function submitRefundModal() {
+        const txnId = document.getElementById('refund-txn-id').value;
+        const reason = (document.getElementById('refund-reason-input').value || '').trim();
+        if (!reason) {
+            alert("Please enter a mandatory refund reason.");
+            document.getElementById('refund-reason-input').focus();
             return;
         }
+        const restockEl = document.querySelector('input[name="refund-restock-choice"]:checked');
+        const restockItems = restockEl ? (restockEl.value === 'true') : false;
 
         const token = localStorage.getItem('access_token');
+        const btn = document.getElementById('btn-submit-refund');
         const origHtml = btn ? btn.innerHTML : '';
         if (btn) {
             btn.disabled = true;
-            btn.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i>Refunding...';
+            btn.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i>Processing...';
         }
         try {
             const response = await fetch(`/api/pos/refund/${txnId}/`, {
                 method: 'DELETE',
-                headers: { 'Authorization': `Bearer ${token}` }
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${token}`
+                },
+                body: JSON.stringify({
+                    refund_reason: reason,
+                    restock_items: restockItems
+                })
             });
-
+            const data = await response.json();
             if (response.ok) {
-                alert(`TXN-${txnId} has been successfully refunded and finished goods restored.`);
-                fetchHistory(); // Refresh table
+                bootstrap.Modal.getOrCreateInstance(document.getElementById('refundModal')).hide();
+                alert(restockItems
+                    ? `TXN-${txnId} refunded and unopened pre-made items returned to inventory.`
+                    : `TXN-${txnId} refunded (financial reversal only — physical food not restocked).`);
+                fetchHistory();
+                loadProducts();
             } else {
-                const data = await response.json();
-                alert(`Refund Error: ${data.error}`);
-                if (btn) {
-                    btn.disabled = false;
-                    btn.innerHTML = origHtml;
-                }
+                alert(`Refund Error: ${data.error || 'Failed to process refund.'}`);
             }
         } catch (error) {
             alert("Network Error during refund processing.");
+        } finally {
             if (btn) {
                 btn.disabled = false;
                 btn.innerHTML = origHtml;
