@@ -375,6 +375,47 @@
         -ms-overflow-style: none;
         scrollbar-width: none;
     }
+    .pos-receipt-sheet {
+        background-color: var(--bg-surface);
+        color: var(--text-primary);
+        border-color: var(--border-subtle) !important;
+    }
+    .pos-refund-banner {
+        background-color: rgba(220, 38, 38, 0.12);
+        color: #DC2626;
+        border: 1px solid rgba(220, 38, 38, 0.35);
+        border-radius: 8px;
+    }
+    [data-theme="dark"] .pos-refund-banner {
+        background-color: rgba(239, 68, 68, 0.16);
+        color: #FCA5A5;
+        border-color: rgba(248, 113, 113, 0.45);
+    }
+    .pos-receipt-exporting {
+        background-color: #FFFFFF !important;
+        color: #1C1917 !important;
+        border-color: #E5E7EB !important;
+    }
+    .pos-receipt-exporting .text-muted,
+    .pos-receipt-exporting small {
+        color: #57534E !important;
+    }
+    #sb-print-receipt-area {
+        display: none;
+    }
+    @media print {
+        body > *:not(#sb-print-receipt-area) {
+            display: none !important;
+        }
+        #sb-print-receipt-area {
+            display: block !important;
+            max-width: 340px;
+            margin: 0 auto;
+            background: #FFFFFF !important;
+            color: #111827 !important;
+            padding: 12px;
+        }
+    }
 </style>
 
 <!-- Top Navigation Bar -->
@@ -651,8 +692,8 @@
                 </h5>
                 <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
             </div>
-            <div class="modal-body p-3 p-md-4" style="background-color: var(--sb-bg-app);">
-                <div id="receipt-container" class="bg-white p-3 p-md-4 rounded shadow-sm border">
+            <div class="modal-body p-3 p-md-4" style="background-color: var(--bg-canvas);">
+                <div id="receipt-container" class="pos-receipt-sheet p-3 p-md-4 rounded shadow-sm border">
                     <div class="text-center mb-3">
                         <div class="d-flex justify-content-center mb-2">
                             <img src="{% static 'images/sweetbox_logo.png' %}" alt="Sweet Box Logo" class="rounded-circle shadow-sm" style="width: 48px; height: 48px; object-fit: cover; border: 1.5px solid var(--border-subtle);">
@@ -773,6 +814,95 @@
                     <button type="button" class="btn btn-sb-neutral fw-semibold" data-bs-dismiss="modal">Cancel</button>
                     <button type="button" class="btn btn-sb-danger-soft fw-bold" id="btn-submit-refund" onclick="submitRefundModal()">
                         <i class="fas fa-check-circle me-1"></i> Confirm Refund
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- 5. Historical Digital Receipt Viewer Modal (Non-destructive; never clears active cart) -->
+<div class="modal fade" id="historyReceiptModal" tabindex="-1" aria-labelledby="historyReceiptModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-fullscreen-sm-down">
+        <div class="modal-content border-0 shadow-lg">
+            <div class="modal-header bg-dark">
+                <h5 class="modal-title fw-bold text-white d-flex align-items-center gap-2" id="historyReceiptModalLabel">
+                    <i class="fas fa-receipt text-gold"></i> Transaction Receipt (<span id="hr-header-code">TXN-</span>)
+                </h5>
+                <button type="button" class="btn-close btn-close-white" onclick="closeHistoryReceipt(false)" aria-label="Close"></button>
+            </div>
+            <div class="modal-body p-3 p-md-4" style="background-color: var(--bg-canvas);">
+                <div id="hist-receipt-container" class="pos-receipt-sheet p-3 p-md-4 rounded shadow-sm border">
+                    <div class="text-center mb-3">
+                        <div class="d-flex justify-content-center mb-2">
+                            <img src="{% static 'images/sweetbox_logo.png' %}" alt="Sweet Box Logo" class="rounded-circle shadow-sm" style="width: 48px; height: 48px; object-fit: cover; border: 1.5px solid var(--border-subtle);">
+                        </div>
+                        <h4 class="fw-bold mb-0 text-title">Sweet Box</h4>
+                        <div class="small fw-semibold" id="hr-branch-name" style="color: var(--text-secondary);"></div>
+                        <small class="text-muted tabular-nums" id="hr-date"></small>
+                    </div>
+
+                    <!-- Refunded Status Banner (Shown only when transaction_status === 'Refunded') -->
+                    <div id="hr-refund-banner" class="pos-refund-banner p-2 p-md-3 small mb-3 d-none">
+                        <div class="d-flex align-items-center justify-content-between gap-2 mb-1">
+                            <span class="badge bg-danger text-white fw-bold">REFUNDED</span>
+                            <span class="fw-semibold tabular-nums" id="hr-refunded-at"></span>
+                        </div>
+                        <div class="mb-1"><strong>Reason:</strong> <span id="hr-refund-reason"></span></div>
+                        <div class="d-flex flex-wrap justify-content-between gap-1 opacity-90">
+                            <span><strong>Processed by:</strong> <span id="hr-refunded-by"></span></span>
+                            <span><strong>Stock:</strong> <span id="hr-refund-disposition"></span></span>
+                        </div>
+                    </div>
+
+                    <div class="d-flex flex-wrap justify-content-between gap-2 mb-3 pb-2 border-bottom small">
+                        <div>
+                            <span class="text-muted">TXN ID:</span><br>
+                            <strong id="hr-txn" class="tabular-nums"></strong>
+                            <span id="hr-status-badge" class="ms-1"></span>
+                        </div>
+                        <div class="text-end">
+                            <span class="text-muted">Cashier:</span><br>
+                            <strong id="hr-cashier"></strong>
+                        </div>
+                    </div>
+
+                    <div id="hr-items" class="mb-3 border-bottom pb-2"></div>
+
+                    <div class="d-flex justify-content-between small mb-1">
+                        <span class="text-muted">Subtotal</span>
+                        <strong id="hr-subtotal" class="tabular-nums"></strong>
+                    </div>
+                    <div class="d-flex justify-content-between small mb-1 text-danger">
+                        <span class="text-muted" id="hr-discount-label">Discount</span>
+                        <strong id="hr-discount" class="tabular-nums"></strong>
+                    </div>
+                    <div class="d-flex justify-content-between small mb-2">
+                        <span class="text-muted">VAT (12%)</span>
+                        <strong id="hr-vat" class="tabular-nums"></strong>
+                    </div>
+                    <div class="d-flex justify-content-between fs-5 fw-bold mt-2 pt-2 border-top text-title">
+                        <span>TOTAL</span>
+                        <span id="hr-total" class="tabular-nums"></span>
+                    </div>
+
+                    <div class="mt-3 pt-2 border-top small" id="hr-payments"></div>
+                </div>
+
+                <div class="d-flex flex-column flex-sm-row gap-2 mt-3">
+                    <button type="button" class="btn btn-sb-neutral w-100 fw-bold" onclick="printHistoryReceipt()">
+                        <i class="fas fa-print me-1"></i> Print
+                    </button>
+                    <button type="button" class="btn btn-sb-neutral w-100 fw-bold" onclick="downloadHistoryReceiptPDF()">
+                        <i class="fas fa-file-pdf me-1"></i> Save PDF
+                    </button>
+                </div>
+                <div class="d-flex flex-column flex-sm-row gap-2 mt-2">
+                    <button type="button" class="btn btn-sb-primary w-100 fw-bold py-2" onclick="closeHistoryReceipt(true)">
+                        <i class="fas fa-arrow-left me-1"></i> Back to History
+                    </button>
+                    <button type="button" class="btn btn-sb-neutral w-100 fw-semibold py-2" onclick="closeHistoryReceipt(false)">
+                        Close
                     </button>
                 </div>
             </div>
@@ -1915,18 +2045,47 @@
         document.getElementById('receipt-payment-method').innerText = `Paid via: ${method}`;
     }
 
-    function printReceipt() {
-        const receiptHtml = document.getElementById('receipt-container').innerHTML;
-        const originalHtml = document.body.innerHTML;
-        document.body.innerHTML = `<div style="max-width: 300px; margin: auto;">${receiptHtml}</div>`;
+    function _printReceiptElement(containerId) {
+        const source = document.getElementById(containerId);
+        if (!source) return;
+        let printHost = document.getElementById('sb-print-receipt-area');
+        if (!printHost) {
+            printHost = document.createElement('div');
+            printHost.id = 'sb-print-receipt-area';
+            document.body.appendChild(printHost);
+        }
+        printHost.innerHTML = source.innerHTML;
+        const cleanup = () => {
+            if (printHost) printHost.innerHTML = '';
+        };
+        window.addEventListener('afterprint', cleanup, { once: true });
         window.print();
-        document.body.innerHTML = originalHtml;
-        window.location.reload(); 
+    }
+
+    function printReceipt() {
+        _printReceiptElement('receipt-container');
     }
 
     function downloadPDF() {
         const element = document.getElementById('receipt-container');
-        html2pdf().from(element).save('SweetBox_Receipt.pdf');
+        const txnCode = (document.getElementById('receipt-txn')?.innerText || 'TXN').trim();
+        html2pdf().from(element).save(`SweetBox_Receipt_${txnCode}.pdf`);
+    }
+
+    function formatManilaDateTime(isoStr) {
+        if (!isoStr) return 'N/A';
+        const d = new Date(isoStr);
+        if (Number.isNaN(d.getTime())) return String(isoStr);
+        return d.toLocaleString('en-PH', {
+            timeZone: 'Asia/Manila',
+            year: 'numeric',
+            month: 'short',
+            day: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+            hour12: true
+        });
     }
 
     async function fetchHistory() {
@@ -1941,6 +2100,7 @@
                 const isCompleted = t.transaction_status === 'Completed';
                 const badgeClass = isCompleted ? 'badge-sb-success' : 'badge-sb-danger';
                 const pmName = t.payment_method || 'Cash';
+                const branchLabel = t.branch_name || `Branch ID: ${t.branch}`;
                 const dispBadge = isCompleted
                     ? '<span class="text-muted small">&mdash;</span>'
                     : (t.refund_restocked
@@ -1949,24 +2109,163 @@
                 const reasonHtml = !isCompleted && t.refund_reason
                     ? `<small class="d-block text-muted mt-1 text-wrap" style="max-width: 220px;">${escapeHtml(t.refund_reason)}</small>`
                     : '';
-                const actionBtn = isCompleted
-                    ? `<button class="btn btn-sm btn-sb-danger-soft fw-bold" onclick="openRefundModal(${t.transaction_ID})"><i class="fas fa-undo me-1"></i>Refund</button>`
+                const viewReceiptBtn = `<button type="button" class="btn btn-sm btn-sb-neutral fw-semibold" onclick="viewTransactionReceipt(${t.transaction_ID})" title="View Complete Digital Receipt"><i class="fas fa-receipt me-1"></i>Receipt</button>`;
+                const refundOrBadge = isCompleted
+                    ? `<button type="button" class="btn btn-sm btn-sb-danger-soft fw-bold" onclick="openRefundModal(${t.transaction_ID})"><i class="fas fa-undo me-1"></i>Refund</button>`
                     : `<span class="badge badge-sb-neutral">Refunded</span>`;
 
                 return `
                 <tr>
                     <td class="fw-bold text-muted tabular-nums">TXN-${t.transaction_ID}</td>
-                    <td>Branch ID: ${t.branch}</td>
+                    <td>${escapeHtml(branchLabel)}</td>
                     <td class="fw-bold tabular-nums" style="color: var(--text-primary);">₱${parseFloat(t.total_amount).toFixed(2)}</td>
                     <td class="text-danger tabular-nums">${parseFloat(t.discount_amount) > 0 ? `-₱${parseFloat(t.discount_amount).toFixed(2)}` : '-'}</td>
                     <td><span class="badge badge-sb-neutral">${escapeHtml(pmName)}</span></td>
-                    <td class="small text-muted tabular-nums">${new Date(t.transaction_date).toLocaleString()}</td>
+                    <td class="small text-muted tabular-nums">${formatManilaDateTime(t.transaction_date)}</td>
                     <td><span class="badge ${badgeClass}">${escapeHtml(t.transaction_status)}</span></td>
                     <td>${dispBadge}${reasonHtml}</td>
-                    <td>${actionBtn}</td>
+                    <td><div class="d-flex flex-wrap align-items-center gap-1">${viewReceiptBtn}${refundOrBadge}</div></td>
                 </tr>`;
             }).join('');
         } catch (error) { tbody.innerHTML = '<tr><td colspan="9" class="text-danger text-center">Failed to load history</td></tr>'; }
+    }
+
+    let currentHistoryReceiptCode = 'TXN';
+
+    async function viewTransactionReceipt(txnId) {
+        const token = localStorage.getItem('access_token');
+        try {
+            const response = await fetch(`/api/pos/transactions/${txnId}/receipt/`, {
+                headers: { 'Authorization': `Bearer ${token}` }
+            });
+            const data = await response.json();
+            if (!response.ok) {
+                alert(`Unable to load receipt: ${data.error || 'Access denied or transaction not found.'}`);
+                return;
+            }
+            populateHistoryReceiptModal(data);
+
+            const historyModalEl = document.getElementById('historyModal');
+            const histReceiptEl = document.getElementById('historyReceiptModal');
+            const histModal = bootstrap.Modal.getInstance(historyModalEl);
+            if (histModalEl && histModalEl.classList.contains('show') && histModal) {
+                historyModalEl.addEventListener('hidden.bs.modal', () => {
+                    bootstrap.Modal.getOrCreateInstance(histReceiptEl).show();
+                }, { once: true });
+                histModal.hide();
+            } else {
+                bootstrap.Modal.getOrCreateInstance(histReceiptEl).show();
+            }
+        } catch (err) {
+            alert('Network error while loading transaction receipt.');
+        }
+    }
+
+    function populateHistoryReceiptModal(receipt) {
+        const txnCode = receipt.transaction_code || `TXN-${receipt.transaction_ID || receipt.transaction_id}`;
+        currentHistoryReceiptCode = txnCode;
+
+        document.getElementById('hr-header-code').innerText = txnCode;
+        document.getElementById('hr-txn').innerText = txnCode;
+        document.getElementById('hr-branch-name').innerText = receipt.branch_name || 'Sweet Box Branch';
+        document.getElementById('hr-date').innerText = formatManilaDateTime(receipt.transaction_date);
+        document.getElementById('hr-cashier').innerText = receipt.cashier_name || 'POS Staff';
+
+        const isRefunded = receipt.transaction_status === 'Refunded';
+        document.getElementById('hr-status-badge').innerHTML = isRefunded
+            ? '<span class="badge badge-sb-danger">Refunded</span>'
+            : '<span class="badge badge-sb-success">Completed</span>';
+
+        const refundBanner = document.getElementById('hr-refund-banner');
+        if (isRefunded) {
+            document.getElementById('hr-refund-reason').innerText = receipt.refund_reason || 'No reason recorded';
+            document.getElementById('hr-refunded-at').innerText = formatManilaDateTime(receipt.refunded_at);
+            document.getElementById('hr-refunded-by').innerText = receipt.refunded_by_name || 'POS Staff';
+            document.getElementById('hr-refund-disposition').innerText = receipt.refund_restocked
+                ? 'Unopened Stock Restocked'
+                : 'Financial Reversal Only (Non-Resellable)';
+            refundBanner.classList.remove('d-none');
+        } else {
+            refundBanner.classList.add('d-none');
+        }
+
+        const items = Array.isArray(receipt.items) ? receipt.items : [];
+        const itemsHtml = items.length ? items.map(it => {
+            const qty = Number(it.quantity || 0);
+            const unitP = Number(it.unit_price || 0);
+            const lineSub = Number(it.subtotal !== undefined ? it.subtotal : (qty * unitP));
+            const itemDisc = Number(it.discount_amount || 0);
+            const discHtml = itemDisc > 0
+                ? `<small class="text-danger ms-1">(-₱${itemDisc.toFixed(2)} disc)</small>`
+                : '';
+            return `
+            <div class="d-flex justify-content-between align-items-start gap-2 small mb-1">
+                <div style="color: var(--text-primary);">
+                    <span>${qty} &times; ${escapeHtml(it.product_name || 'Item')}</span>
+                    <small class="text-muted ms-1 tabular-nums">@ ₱${unitP.toFixed(2)}</small>${discHtml}
+                </div>
+                <strong class="tabular-nums text-nowrap">₱${lineSub.toFixed(2)}</strong>
+            </div>`;
+        }).join('') : '<div class="text-muted small text-center py-2">No line items recorded.</div>';
+        document.getElementById('hr-items').innerHTML = itemsHtml;
+
+        const subtotal = Number(receipt.subtotal_amount || 0);
+        const discount = Number(receipt.discount_amount || 0);
+        const total = Number(receipt.total_amount || 0);
+        const vat = Number(receipt.vat_amount !== undefined ? receipt.vat_amount : (total - (total / 1.12)));
+
+        document.getElementById('hr-subtotal').innerText = `₱${subtotal.toFixed(2)}`;
+        document.getElementById('hr-discount-label').innerText = receipt.discount_type
+            ? `Discount (${receipt.discount_type})`
+            : 'Discount';
+        document.getElementById('hr-discount').innerText = discount > 0 ? `-₱${discount.toFixed(2)}` : '₱0.00';
+        document.getElementById('hr-vat').innerText = `₱${vat.toFixed(2)}`;
+        document.getElementById('hr-total').innerText = `₱${total.toFixed(2)}`;
+
+        const payments = Array.isArray(receipt.payments) ? receipt.payments : [];
+        const paymentsHtml = payments.length
+            ? `<div class="fw-semibold mb-1" style="color: var(--text-secondary);">Payment Breakdown</div>` + payments.map(p => {
+                const refHtml = p.reference_number
+                    ? `<div class="small text-muted tabular-nums">Ref: <strong>${escapeHtml(p.reference_number)}</strong></div>`
+                    : '';
+                return `
+                <div class="d-flex justify-content-between align-items-center mb-1">
+                    <span>${escapeHtml(p.payment_method || 'Cash')}${refHtml}</span>
+                    <strong class="tabular-nums">₱${Number(p.amount_paid || 0).toFixed(2)}</strong>
+                </div>`;
+            }).join('')
+            : '<div class="text-center text-muted">Paid via: N/A</div>';
+        document.getElementById('hr-payments').innerHTML = paymentsHtml;
+    }
+
+    function closeHistoryReceipt(reopenHistory = false) {
+        const histReceiptEl = document.getElementById('historyReceiptModal');
+        const historyModalEl = document.getElementById('historyModal');
+        const receiptModalInst = bootstrap.Modal.getInstance(histReceiptEl);
+        if (reopenHistory && historyModalEl) {
+            histReceiptEl.addEventListener('hidden.bs.modal', () => {
+                bootstrap.Modal.getOrCreateInstance(historyModalEl).show();
+            }, { once: true });
+        }
+        if (receiptModalInst) {
+            receiptModalInst.hide();
+        }
+    }
+
+    function printHistoryReceipt() {
+        _printReceiptElement('hist-receipt-container');
+    }
+
+    function downloadHistoryReceiptPDF() {
+        const element = document.getElementById('hist-receipt-container');
+        if (!element) return;
+        element.classList.add('pos-receipt-exporting');
+        const filename = `SweetBox_Receipt_${currentHistoryReceiptCode || 'TXN'}.pdf`;
+        html2pdf().from(element).save(filename).then(() => {
+            element.classList.remove('pos-receipt-exporting');
+        }).catch(() => {
+            element.classList.remove('pos-receipt-exporting');
+        });
     }
 
     function openRefundModal(txnId) {

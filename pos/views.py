@@ -10,7 +10,12 @@ from django.db import transaction as db_transaction
 from inventory.models import ProductStock, IngredientStock, StockAdjustment
 from accounts.models import AuditLog
 from .models import Product, Transaction, PaymentRecord, TransactionItem
-from .serializers import ProductSerializer, TransactionSerializer, POSCheckoutSerializer
+from .serializers import (
+    ProductSerializer,
+    TransactionSerializer,
+    TransactionReceiptSerializer,
+    POSCheckoutSerializer,
+)
 from .services import (
     is_cake_or_pastry_prod,
     is_hub_branch,
@@ -78,7 +83,7 @@ class TransactionListView(generics.ListAPIView):
         if to_date:
             qs = qs.filter(transaction_date__lte=timezone.make_aware(datetime.combine(to_date, time.max), tz))
 
-        return qs.prefetch_related('items__product', 'payments').order_by('-transaction_date')[:100]
+        return qs.select_related('branch', 'user', 'refunded_by').prefetch_related('items__product', 'payments').order_by('-transaction_date')[:100]
 
     def list(self, request, *args, **kwargs):
         from_str = (request.query_params.get('from_date') or '').strip()
@@ -96,6 +101,33 @@ class TransactionListView(generics.ListAPIView):
         if self._parsed_from_date and self._parsed_to_date and self._parsed_from_date > self._parsed_to_date:
             return Response({"error": "From date cannot be later than To date."}, status=status.HTTP_400_BAD_REQUEST)
         return super().list(request, *args, **kwargs)
+
+
+class TransactionReceiptDetailView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, txn_id):
+        txn = (
+            Transaction.objects.select_related('branch', 'user', 'refunded_by')
+            .prefetch_related('items__product', 'payments')
+            .filter(transaction_ID=txn_id)
+            .first()
+        )
+        if not txn:
+            return Response({"error": "Transaction not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        user = request.user
+        role = getattr(user, 'role', '')
+        is_owner_or_admin = (role in ('Business Owner', 'Admin', 'System Admin') or user.is_superuser)
+        if not is_owner_or_admin:
+            if role not in ('Staff', 'Branch Manager') or not user.branch or txn.branch_id != user.branch_id:
+                return Response(
+                    {"error": "Access denied: You can only view receipts for your assigned branch."},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
+        serializer = TransactionReceiptSerializer(txn)
+        return Response(serializer.data, status=status.HTTP_200_OK)
 
 class TransactionCreateView(APIView):
     permission_classes = [IsAuthenticated]

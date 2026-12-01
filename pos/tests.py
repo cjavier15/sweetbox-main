@@ -468,5 +468,101 @@ class POSTransactionTests(TestCase):
         self.stock.refresh_from_db()
         self.assertEqual(self.stock.quantity_available, Decimal('10.00'))
 
+    def test_view_receipt_completed_transaction_with_discount_and_ewallet(self):
+        """Staff can retrieve the complete itemized digital receipt including line discounts, VAT, and E-Wallet ref."""
+        self.stock.quantity_available = Decimal('15.00')
+        self.stock.save()
+        self.client.force_authenticate(user=self.staff)
+
+        chk = self.client.post('/api/pos/checkout/', {
+            'items': [{'product_id': self.product.product_ID, 'quantity': 2, 'unit_price': 120.00}],
+            'discount_type': 'Senior Citizen',
+            'discount_id_count': 1,
+            'payment_method': 'E-Wallet',
+            'reference_number': '1234567890123',
+        }, format='json')
+        self.assertEqual(chk.status_code, 201)
+        txn_id = chk.data['transaction_ID']
+
+        res = self.client.get(f'/api/pos/transactions/{txn_id}/receipt/')
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.data['transaction_code'], f"TXN-{txn_id}")
+        self.assertEqual(res.data['branch_name'], self.branch.name)
+        self.assertEqual(res.data['cashier_name'], self.staff.name)
+        self.assertIn('+08:00', res.data['transaction_date'])
+        self.assertEqual(res.data['transaction_status'], 'Completed')
+        self.assertEqual(Decimal(str(res.data['subtotal_amount'])), Decimal('240.00'))
+        self.assertEqual(Decimal(str(res.data['discount_amount'])), Decimal('24.00'))
+        self.assertEqual(Decimal(str(res.data['total_amount'])), Decimal('216.00'))
+        self.assertEqual(Decimal(str(res.data['vat_amount'])), Decimal('23.14'))
+
+        self.assertEqual(len(res.data['items']), 1)
+        self.assertEqual(res.data['items'][0]['product_name'], self.product.product_name)
+        self.assertEqual(Decimal(str(res.data['items'][0]['discount_amount'])), Decimal('24.00'))
+
+        self.assertEqual(len(res.data['payments']), 1)
+        self.assertEqual(res.data['payments'][0]['payment_method'], 'E-Wallet')
+        self.assertEqual(res.data['payments'][0]['reference_number'], '1234567890123')
+
+    def test_view_receipt_refunded_transaction_preserves_items_and_refund_details(self):
+        """Refunded transaction receipt returns original line items alongside refund reason, user, and disposition."""
+        self.stock.quantity_available = Decimal('10.00')
+        self.stock.save()
+        self.client.force_authenticate(user=self.staff)
+
+        chk = self.client.post('/api/pos/checkout/', {
+            'items': [{'product_id': self.product.product_ID, 'quantity': 1, 'unit_price': 120.00}],
+            'payment_method': 'Cash',
+            'amount_tendered': 150.00,
+        }, format='json')
+        self.assertEqual(chk.status_code, 201)
+        txn_id = chk.data['transaction_ID']
+
+        ref = self.client.post(f'/api/pos/refund/{txn_id}/', {
+            'refund_reason': 'Customer returned unopened box',
+            'restock_items': True,
+        }, format='json')
+        self.assertEqual(ref.status_code, 200)
+
+        res = self.client.get(f'/api/pos/transactions/{txn_id}/receipt/')
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.data['transaction_status'], 'Refunded')
+        self.assertEqual(res.data['refund_reason'], 'Customer returned unopened box')
+        self.assertEqual(res.data['refunded_by_name'], self.staff.name)
+        self.assertIsNotNone(res.data['refunded_at'])
+        self.assertTrue(res.data['refund_restocked'])
+        self.assertEqual(len(res.data['items']), 1)
+        self.assertEqual(res.data['items'][0]['product_name'], self.product.product_name)
+
+    def test_view_receipt_branch_rbac_blocks_cross_branch_allows_owner(self):
+        """Front Staff cannot access receipts from other branches (403); Business Owner can view any branch."""
+        other_branch = Branch.objects.create(name="San Jose Branch", address="SJ Rd")
+        other_staff = User.objects.create(
+            name="Other Staff", email="other_staff_rcpt@sweetbox.ph",
+            role="Staff", branch=other_branch, is_active=True
+        )
+        other_txn = Transaction.objects.create(
+            branch=other_branch, user=other_staff,
+            subtotal_amount=Decimal('120.00'), total_amount=Decimal('120.00'),
+            transaction_status='Completed'
+        )
+        TransactionItem.objects.create(
+            transaction=other_txn, product=self.product, quantity=1,
+            unit_price=Decimal('120.00'), subtotal=Decimal('120.00')
+        )
+        PaymentRecord.objects.create(transaction=other_txn, amount_paid=Decimal('120.00'), payment_method='Cash')
+
+        # Cross-branch staff blocked
+        self.client.force_authenticate(user=self.staff)
+        res_blocked = self.client.get(f'/api/pos/transactions/{other_txn.transaction_ID}/receipt/')
+        self.assertEqual(res_blocked.status_code, 403)
+
+        # Business Owner allowed across branches
+        self.client.force_authenticate(user=self.owner)
+        res_owner = self.client.get(f'/api/pos/transactions/{other_txn.transaction_ID}/receipt/')
+        self.assertEqual(res_owner.status_code, 200)
+        self.assertEqual(res_owner.data['branch_name'], 'San Jose Branch')
+
+
 
 

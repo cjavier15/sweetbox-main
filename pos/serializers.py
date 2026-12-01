@@ -1,7 +1,8 @@
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
+from zoneinfo import ZoneInfo
 from django.utils import timezone
 from rest_framework import serializers
-from .models import ProductCategory, Product, Transaction, TransactionItem
+from .models import ProductCategory, Product, Transaction, TransactionItem, PaymentRecord
 from inventory.models import ProductStock, IngredientStock
 from inventory.utils import is_batch_expired
 from .services import (
@@ -91,15 +92,29 @@ class TransactionItemSerializer(serializers.ModelSerializer):
         model = TransactionItem
         fields = ['product', 'product_name', 'quantity', 'unit_price', 'discount_amount', 'subtotal', 'unit_cogs']
 
+class PaymentRecordReceiptSerializer(serializers.ModelSerializer):
+    payment_time = serializers.SerializerMethodField()
+
+    class Meta:
+        model = PaymentRecord
+        fields = ['payment_ID', 'payment_method', 'amount_paid', 'reference_number', 'payment_time']
+
+    def get_payment_time(self, obj):
+        if not obj.payment_time:
+            return None
+        return timezone.localtime(obj.payment_time, ZoneInfo('Asia/Manila')).isoformat()
+
+
 class TransactionSerializer(serializers.ModelSerializer):
     items = TransactionItemSerializer(many=True, read_only=True)
     # Expose the payment method associated with this transaction
     payment_method = serializers.SerializerMethodField()
+    branch_name = serializers.CharField(source='branch.name', read_only=True)
 
     class Meta:
         model = Transaction
         fields = [
-            'transaction_ID', 'branch', 'subtotal_amount', 'discount_type',
+            'transaction_ID', 'branch', 'branch_name', 'subtotal_amount', 'discount_type',
             'discount_amount', 'total_amount', 'transaction_status',
             'transaction_date', 'idempotency_key', 'refund_reason',
             'refunded_at', 'refund_restocked', 'items', 'payment_method'
@@ -108,6 +123,71 @@ class TransactionSerializer(serializers.ModelSerializer):
     def get_payment_method(self, obj):
         payments = list(obj.payments.all())
         return payments[0].payment_method if payments else "N/A"
+
+
+class TransactionReceiptSerializer(serializers.ModelSerializer):
+    transaction_id = serializers.IntegerField(source='transaction_ID', read_only=True)
+    transaction_code = serializers.SerializerMethodField()
+    branch_name = serializers.CharField(source='branch.name', read_only=True)
+    branch_address = serializers.CharField(source='branch.address', read_only=True)
+    cashier_name = serializers.SerializerMethodField()
+    transaction_date = serializers.SerializerMethodField()
+    vat_amount = serializers.SerializerMethodField()
+    items = TransactionItemSerializer(many=True, read_only=True)
+    payments = PaymentRecordReceiptSerializer(many=True, read_only=True)
+    refunded_at = serializers.SerializerMethodField()
+    refunded_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Transaction
+        fields = [
+            'transaction_id',
+            'transaction_ID',
+            'transaction_code',
+            'branch',
+            'branch_name',
+            'branch_address',
+            'cashier_name',
+            'transaction_date',
+            'transaction_status',
+            'items',
+            'subtotal_amount',
+            'discount_type',
+            'discount_amount',
+            'vat_amount',
+            'total_amount',
+            'payments',
+            'refund_reason',
+            'refunded_at',
+            'refunded_by_name',
+            'refund_restocked',
+        ]
+
+    def get_transaction_code(self, obj):
+        return f"TXN-{obj.transaction_ID}"
+
+    def get_cashier_name(self, obj):
+        return obj.user.name if obj.user else "POS Staff"
+
+    def get_transaction_date(self, obj):
+        if not obj.transaction_date:
+            return None
+        return timezone.localtime(obj.transaction_date, ZoneInfo('Asia/Manila')).isoformat()
+
+    def get_vat_amount(self, obj):
+        total = Decimal(str(obj.total_amount or 0))
+        vat = total - (total / Decimal('1.12'))
+        return vat.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+
+    def get_refunded_at(self, obj):
+        if obj.transaction_status != 'Refunded' or not obj.refunded_at:
+            return None
+        return timezone.localtime(obj.refunded_at, ZoneInfo('Asia/Manila')).isoformat()
+
+    def get_refunded_by_name(self, obj):
+        if obj.transaction_status != 'Refunded' or not obj.refunded_by:
+            return None
+        return obj.refunded_by.name
 
 
 class POSCheckoutItemSerializer(serializers.Serializer):
