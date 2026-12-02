@@ -403,6 +403,83 @@
     #sb-print-receipt-area {
         display: none;
     }
+    /* Transaction History Modal Sizing & Non-Clipped Action Column */
+    #historyModal .pos-history-modal-dialog {
+        max-width: min(1340px, 96vw) !important;
+        width: 96vw !important;
+        margin: 1rem auto !important;
+    }
+    @media (max-width: 991.98px) {
+        #historyModal .pos-history-modal-dialog {
+            max-width: 98vw !important;
+            width: 98vw !important;
+            margin: 0.5rem auto !important;
+        }
+    }
+    #historyModal .modal-content {
+        overflow: hidden;
+    }
+    #historyModal .history-table-wrapper {
+        width: 100%;
+        overflow-x: auto;
+        overflow-y: auto;
+        max-height: 75vh;
+        -webkit-overflow-scrolling: touch;
+        scrollbar-color: var(--border-strong, #A8A29E) transparent;
+    }
+    #historyModal .history-table-wrapper table {
+        width: 100%;
+        border-collapse: collapse;
+        margin-bottom: 0;
+    }
+    #historyModal .history-table-wrapper thead th {
+        position: sticky;
+        top: 0;
+        z-index: 4;
+        background-color: var(--bg-subtle) !important;
+        white-space: nowrap;
+        font-size: 0.78rem;
+        letter-spacing: 0.03em;
+    }
+    #historyModal .history-table-wrapper th,
+    #historyModal .history-table-wrapper td {
+        padding: 12px 10px !important;
+        font-size: 0.85rem;
+        vertical-align: middle;
+    }
+    #historyModal .history-table-wrapper th:first-child,
+    #historyModal .history-table-wrapper td:first-child:not([colspan]) {
+        min-width: 96px !important;
+        max-width: 120px !important;
+        white-space: nowrap !important;
+    }
+    #historyModal .history-table-wrapper .col-time {
+        white-space: nowrap;
+    }
+    #historyModal .history-table-wrapper .col-reason {
+        max-width: 180px;
+        min-width: 120px;
+        white-space: normal;
+        word-break: break-word;
+    }
+    #historyModal .history-table-wrapper .col-action {
+        white-space: nowrap;
+        text-align: right;
+        min-width: 155px;
+    }
+    .history-action-group {
+        display: inline-flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 6px;
+        flex-wrap: nowrap;
+    }
+    .history-action-btn {
+        padding: 5px 10px !important;
+        font-size: 0.78rem !important;
+        line-height: 1.25;
+        white-space: nowrap;
+    }
     @media print {
         body > *:not(#sb-print-receipt-area) {
             display: none !important;
@@ -728,7 +805,7 @@
 
 <!-- 3. Transaction History Modal -->
 <div class="modal fade" id="historyModal" tabindex="-1">
-    <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable modal-fullscreen-sm-down">
+    <div class="modal-dialog pos-history-modal-dialog modal-dialog-centered modal-fullscreen-sm-down">
         <div class="modal-content border-0 shadow-lg">
             <div class="modal-header bg-dark">
                 <h5 class="modal-title fw-bold text-white d-flex align-items-center gap-2">
@@ -737,19 +814,19 @@
                 <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
             </div>
             <div class="modal-body p-0">
-                <div class="table-responsive">
-                    <table class="table table-hover align-middle mb-0 text-nowrap">
+                <div class="history-table-wrapper">
+                    <table class="table table-hover align-middle mb-0">
                         <thead class="table-light">
                             <tr>
                                 <th>TXN ID</th>
                                 <th>Branch</th>
-                                <th>Total Amount</th>
-                                <th>Discount</th>
+                                <th class="text-nowrap">Total Amount</th>
+                                <th class="text-nowrap">Discount</th>
                                 <th>Payment</th>
-                                <th>Time</th>
+                                <th class="col-time">Time</th>
                                 <th>Status</th>
-                                <th>Disposition / Reason</th>
-                                <th>Action</th>
+                                <th class="col-reason">Disposition / Reason</th>
+                                <th class="col-action">Action</th>
                             </tr>
                         </thead>
                         <tbody id="history-table-body">
@@ -2088,15 +2165,62 @@
         });
     }
 
+    function formatManilaCompact(isoStr) {
+        if (!isoStr) return 'N/A';
+        const d = new Date(isoStr);
+        if (Number.isNaN(d.getTime())) return String(isoStr);
+        return d.toLocaleString('en-PH', {
+            timeZone: 'Asia/Manila',
+            year: 'numeric',
+            month: 'short',
+            day: 'numeric',
+            hour: 'numeric',
+            minute: '2-digit',
+            hour12: true
+        });
+    }
+
+    window._historyTxnsById = {};
+    window._isLoadingHistoryReceipt = false;
+
     async function fetchHistory() {
         const token = localStorage.getItem('access_token');
         const tbody = document.getElementById('history-table-body');
+        if (!token) {
+            window.location.href = '/login/';
+            return;
+        }
 
         try {
-            const response = await fetch('/api/pos/transactions/?include_refunded=true', { headers: { 'Authorization': `Bearer ${token}` } });
+            const response = await fetch('/api/pos/transactions/?include_refunded=true', {
+                headers: { 'Authorization': `Bearer ${token}`, 'Accept': 'application/json' }
+            });
+            if (response.status === 401) {
+                localStorage.removeItem('access_token');
+                window.location.href = '/login/';
+                return;
+            }
+            if (!response.ok) {
+                let errMsg = `HTTP ${response.status}`;
+                try {
+                    const errBody = await response.json();
+                    errMsg = errBody.error || errBody.detail || errMsg;
+                } catch (_) {}
+                tbody.innerHTML = `<tr><td colspan="9" class="text-danger text-center py-4">Failed to load history: ${escapeHtml(errMsg)}</td></tr>`;
+                return;
+            }
             const data = await response.json();
+            window._historyTxnsById = {};
+
+            if (!Array.isArray(data) || data.length === 0) {
+                tbody.innerHTML = '<tr><td colspan="9" class="text-center text-muted py-4">No transactions recorded yet.</td></tr>';
+                return;
+            }
 
             tbody.innerHTML = data.map(t => {
+                const numericId = parseInt(t.transaction_ID, 10);
+                window._historyTxnsById[numericId] = t;
+
                 const isCompleted = t.transaction_status === 'Completed';
                 const badgeClass = isCompleted ? 'badge-sb-success' : 'badge-sb-danger';
                 const pmName = t.payment_method || 'Cash';
@@ -2106,58 +2230,134 @@
                     : (t.refund_restocked
                         ? '<span class="badge badge-sb-info">Restocked</span>'
                         : '<span class="badge badge-sb-warning">Financial Only</span>');
-                const reasonHtml = !isCompleted && t.refund_reason
-                    ? `<small class="d-block text-muted mt-1 text-wrap" style="max-width: 220px;">${escapeHtml(t.refund_reason)}</small>`
+                const safeReason = t.refund_reason ? escapeHtml(t.refund_reason) : '';
+                const reasonHtml = !isCompleted && safeReason
+                    ? `<small class="d-block text-muted mt-1 text-truncate" style="max-width: 170px;" title="${safeReason}">${safeReason}</small>`
                     : '';
-                const viewReceiptBtn = `<button type="button" class="btn btn-sm btn-sb-neutral fw-semibold" onclick="viewTransactionReceipt(${t.transaction_ID})" title="View Complete Digital Receipt"><i class="fas fa-receipt me-1"></i>Receipt</button>`;
+                const viewReceiptBtn = `<button type="button" class="btn btn-sm btn-sb-neutral fw-semibold history-action-btn" onclick="viewTransactionReceipt(${numericId}, this)" title="View Complete Digital Receipt"><i class="fas fa-receipt me-1"></i>Receipt</button>`;
                 const refundOrBadge = isCompleted
-                    ? `<button type="button" class="btn btn-sm btn-sb-danger-soft fw-bold" onclick="openRefundModal(${t.transaction_ID})"><i class="fas fa-undo me-1"></i>Refund</button>`
+                    ? `<button type="button" class="btn btn-sm btn-sb-danger-soft fw-bold history-action-btn" onclick="openRefundModal(${numericId})"><i class="fas fa-undo me-1"></i>Refund</button>`
                     : `<span class="badge badge-sb-neutral">Refunded</span>`;
 
                 return `
                 <tr>
-                    <td class="fw-bold text-muted tabular-nums">TXN-${t.transaction_ID}</td>
-                    <td>${escapeHtml(branchLabel)}</td>
-                    <td class="fw-bold tabular-nums" style="color: var(--text-primary);">₱${parseFloat(t.total_amount).toFixed(2)}</td>
-                    <td class="text-danger tabular-nums">${parseFloat(t.discount_amount) > 0 ? `-₱${parseFloat(t.discount_amount).toFixed(2)}` : '-'}</td>
-                    <td><span class="badge badge-sb-neutral">${escapeHtml(pmName)}</span></td>
-                    <td class="small text-muted tabular-nums">${formatManilaDateTime(t.transaction_date)}</td>
-                    <td><span class="badge ${badgeClass}">${escapeHtml(t.transaction_status)}</span></td>
-                    <td>${dispBadge}${reasonHtml}</td>
-                    <td><div class="d-flex flex-wrap align-items-center gap-1">${viewReceiptBtn}${refundOrBadge}</div></td>
+                    <td class="fw-bold text-muted tabular-nums">TXN-${numericId}</td>
+                    <td class="text-nowrap">${escapeHtml(branchLabel)}</td>
+                    <td class="fw-bold tabular-nums text-nowrap" style="color: var(--text-primary);">₱${parseFloat(t.total_amount).toFixed(2)}</td>
+                    <td class="text-danger tabular-nums text-nowrap">${parseFloat(t.discount_amount) > 0 ? `-₱${parseFloat(t.discount_amount).toFixed(2)}` : '-'}</td>
+                    <td class="text-nowrap"><span class="badge badge-sb-neutral">${escapeHtml(pmName)}</span></td>
+                    <td class="small text-muted tabular-nums col-time">${formatManilaCompact(t.transaction_date)}</td>
+                    <td class="text-nowrap"><span class="badge ${badgeClass}">${escapeHtml(t.transaction_status)}</span></td>
+                    <td class="col-reason">${dispBadge}${reasonHtml}</td>
+                    <td class="col-action"><div class="history-action-group">${viewReceiptBtn}${refundOrBadge}</div></td>
                 </tr>`;
             }).join('');
-        } catch (error) { tbody.innerHTML = '<tr><td colspan="9" class="text-danger text-center">Failed to load history</td></tr>'; }
+        } catch (error) {
+            console.error('Failed to load transaction history:', error);
+            tbody.innerHTML = '<tr><td colspan="9" class="text-danger text-center py-4">Network error while loading transaction history.</td></tr>';
+        }
     }
 
     let currentHistoryReceiptCode = 'TXN';
 
-    async function viewTransactionReceipt(txnId) {
+    async function viewTransactionReceipt(txnId, btnEl = null) {
+        if (window._isLoadingHistoryReceipt) return;
+        const numericId = parseInt(String(txnId).replace(/[^0-9]/g, ''), 10);
+        if (Number.isNaN(numericId) || numericId <= 0) {
+            alert('Invalid transaction identifier.');
+            return;
+        }
+
         const token = localStorage.getItem('access_token');
+        if (!token) {
+            window.location.href = '/login/';
+            return;
+        }
+
+        window._isLoadingHistoryReceipt = true;
+        const origBtnHtml = btnEl ? btnEl.innerHTML : '';
+        if (btnEl) {
+            btnEl.disabled = true;
+            btnEl.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i>Loading';
+        }
+
+        let response = null;
         try {
-            const response = await fetch(`/api/pos/transactions/${txnId}/receipt/`, {
-                headers: { 'Authorization': `Bearer ${token}` }
+            response = await fetch(`/api/pos/transactions/${numericId}/receipt/`, {
+                headers: { 'Authorization': `Bearer ${token}`, 'Accept': 'application/json' }
             });
-            const data = await response.json();
-            if (!response.ok) {
-                alert(`Unable to load receipt: ${data.error || 'Access denied or transaction not found.'}`);
+        } catch (netErr) {
+            console.error('Receipt network fetch failed:', netErr);
+            window._isLoadingHistoryReceipt = false;
+            if (btnEl) {
+                btnEl.disabled = false;
+                btnEl.innerHTML = origBtnHtml;
+            }
+            alert('Network error: Unable to reach server while loading receipt.');
+            return;
+        }
+
+        let data = null;
+        try {
+            const ctype = (response.headers.get('content-type') || '').toLowerCase();
+            if (ctype.includes('application/json')) {
+                data = await response.json();
+            }
+        } catch (parseErr) {
+            console.warn('Non-JSON receipt response body:', parseErr);
+        }
+
+        if (!response.ok) {
+            if (response.status === 401) {
+                window._isLoadingHistoryReceipt = false;
+                if (btnEl) { btnEl.disabled = false; btnEl.innerHTML = origBtnHtml; }
+                localStorage.removeItem('access_token');
+                window.location.href = '/login/';
                 return;
             }
+
+            // If endpoint returned 404 only because a dev process had not yet reloaded new URLs while list cache already loaded:
+            if (response.status === 404 && window._historyTxnsById && window._historyTxnsById[numericId]) {
+                data = window._historyTxnsById[numericId];
+            } else {
+                const errMsg = (data && (data.error || data.detail)) || `Server returned HTTP ${response.status}.`;
+                window._isLoadingHistoryReceipt = false;
+                if (btnEl) { btnEl.disabled = false; btnEl.innerHTML = origBtnHtml; }
+                alert(`Receipt Error (${response.status}): ${errMsg}`);
+                return;
+            }
+        }
+
+        if (!data) {
+            window._isLoadingHistoryReceipt = false;
+            if (btnEl) { btnEl.disabled = false; btnEl.innerHTML = origBtnHtml; }
+            alert('Receipt Error: Server returned an empty or invalid response.');
+            return;
+        }
+
+        try {
             populateHistoryReceiptModal(data);
 
             const historyModalEl = document.getElementById('historyModal');
             const histReceiptEl = document.getElementById('historyReceiptModal');
-            const histModal = bootstrap.Modal.getInstance(historyModalEl);
-            if (histModalEl && histModalEl.classList.contains('show') && histModal) {
+            const histModal = historyModalEl ? bootstrap.Modal.getOrCreateInstance(historyModalEl) : null;
+            if (historyModalEl && historyModalEl.classList.contains('show') && histModal) {
                 historyModalEl.addEventListener('hidden.bs.modal', () => {
                     bootstrap.Modal.getOrCreateInstance(histReceiptEl).show();
                 }, { once: true });
                 histModal.hide();
-            } else {
+            } else if (histReceiptEl) {
                 bootstrap.Modal.getOrCreateInstance(histReceiptEl).show();
             }
-        } catch (err) {
-            alert('Network error while loading transaction receipt.');
+        } catch (renderErr) {
+            console.error('Receipt modal render error:', renderErr);
+            alert(`Unable to display receipt: ${renderErr.message || 'Unexpected rendering error.'}`);
+        } finally {
+            window._isLoadingHistoryReceipt = false;
+            if (btnEl) {
+                btnEl.disabled = false;
+                btnEl.innerHTML = origBtnHtml;
+            }
         }
     }
 
@@ -2234,15 +2434,17 @@
                     <strong class="tabular-nums">₱${Number(p.amount_paid || 0).toFixed(2)}</strong>
                 </div>`;
             }).join('')
-            : '<div class="text-center text-muted">Paid via: N/A</div>';
+            : (receipt.payment_method
+                ? `<div class="d-flex justify-content-between align-items-center mb-1"><span>Paid via ${escapeHtml(receipt.payment_method)}</span><strong class="tabular-nums">₱${total.toFixed(2)}</strong></div>`
+                : '<div class="text-center text-muted">Paid via: N/A</div>');
         document.getElementById('hr-payments').innerHTML = paymentsHtml;
     }
 
     function closeHistoryReceipt(reopenHistory = false) {
         const histReceiptEl = document.getElementById('historyReceiptModal');
         const historyModalEl = document.getElementById('historyModal');
-        const receiptModalInst = bootstrap.Modal.getInstance(histReceiptEl);
-        if (reopenHistory && historyModalEl) {
+        const receiptModalInst = histReceiptEl ? bootstrap.Modal.getOrCreateInstance(histReceiptEl) : null;
+        if (reopenHistory && historyModalEl && histReceiptEl) {
             histReceiptEl.addEventListener('hidden.bs.modal', () => {
                 bootstrap.Modal.getOrCreateInstance(historyModalEl).show();
             }, { once: true });

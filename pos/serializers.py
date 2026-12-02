@@ -110,19 +110,38 @@ class TransactionSerializer(serializers.ModelSerializer):
     # Expose the payment method associated with this transaction
     payment_method = serializers.SerializerMethodField()
     branch_name = serializers.CharField(source='branch.name', read_only=True)
+    branch_address = serializers.CharField(source='branch.address', read_only=True)
+    cashier_name = serializers.SerializerMethodField()
+    vat_amount = serializers.SerializerMethodField()
+    payments = PaymentRecordReceiptSerializer(many=True, read_only=True)
+    refunded_by_name = serializers.SerializerMethodField()
 
     class Meta:
         model = Transaction
         fields = [
-            'transaction_ID', 'branch', 'branch_name', 'subtotal_amount', 'discount_type',
-            'discount_amount', 'total_amount', 'transaction_status',
-            'transaction_date', 'idempotency_key', 'refund_reason',
-            'refunded_at', 'refund_restocked', 'items', 'payment_method'
+            'transaction_ID', 'branch', 'branch_name', 'branch_address', 'cashier_name',
+            'subtotal_amount', 'discount_type', 'discount_amount', 'vat_amount',
+            'total_amount', 'transaction_status', 'transaction_date', 'idempotency_key',
+            'refund_reason', 'refunded_at', 'refunded_by_name', 'refund_restocked',
+            'items', 'payments', 'payment_method'
         ]
 
     def get_payment_method(self, obj):
         payments = list(obj.payments.all())
         return payments[0].payment_method if payments else "N/A"
+
+    def get_cashier_name(self, obj):
+        return obj.user.name if obj.user else "POS Staff"
+
+    def get_vat_amount(self, obj):
+        total = Decimal(str(obj.total_amount or 0))
+        vat = total - (total / Decimal('1.12'))
+        return f"{vat.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP):.2f}"
+
+    def get_refunded_by_name(self, obj):
+        if obj.transaction_status != 'Refunded' or not obj.refunded_by:
+            return None
+        return obj.refunded_by.name
 
 
 class TransactionReceiptSerializer(serializers.ModelSerializer):
@@ -177,7 +196,7 @@ class TransactionReceiptSerializer(serializers.ModelSerializer):
     def get_vat_amount(self, obj):
         total = Decimal(str(obj.total_amount or 0))
         vat = total - (total / Decimal('1.12'))
-        return vat.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+        return f"{vat.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP):.2f}"
 
     def get_refunded_at(self, obj):
         if obj.transaction_status != 'Refunded' or not obj.refunded_at:

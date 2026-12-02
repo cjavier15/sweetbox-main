@@ -563,6 +563,34 @@ class POSTransactionTests(TestCase):
         self.assertEqual(res_owner.status_code, 200)
         self.assertEqual(res_owner.data['branch_name'], 'San Jose Branch')
 
+    def test_view_receipt_cash_checkout_and_history_list_fields(self):
+        """Cash checkout receipt & history list both expose full itemized/payment/branch fields cleanly."""
+        self.stock.quantity_available = Decimal('10.00')
+        self.stock.save()
+        self.client.force_authenticate(user=self.staff)
+
+        chk = self.client.post('/api/pos/checkout/', {
+            'items': [{'product_id': self.product.product_ID, 'quantity': 2, 'unit_price': 120.00}],
+            'payment_method': 'Cash',
+            'amount_tendered': 300.00,
+        }, format='json')
+        self.assertEqual(chk.status_code, 201)
+        txn_id = chk.data['transaction_ID']
+
+        hist_res = self.client.get('/api/pos/transactions/?include_refunded=true')
+        self.assertEqual(hist_res.status_code, 200)
+        row = next(r for r in hist_res.data if r['transaction_ID'] == txn_id)
+        self.assertEqual(row['branch_name'], self.branch.name)
+        self.assertEqual(row['cashier_name'], self.staff.name)
+        self.assertEqual(len(row['payments']), 1)
+
+        rcpt_res = self.client.get(f'/api/pos/transactions/{txn_id}/receipt/')
+        self.assertEqual(rcpt_res.status_code, 200)
+        self.assertEqual(rcpt_res.data['payments'][0]['payment_method'], 'Cash')
+        self.assertEqual(Decimal(str(rcpt_res.data['payments'][0]['amount_paid'])), Decimal('240.00'))
+        self.assertEqual(len(rcpt_res.data['items']), 1)
+
+
 
 
 

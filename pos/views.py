@@ -118,7 +118,7 @@ class TransactionReceiptDetailView(APIView):
 
         user = request.user
         role = getattr(user, 'role', '')
-        is_owner_or_admin = (role in ('Business Owner', 'Admin', 'System Admin') or user.is_superuser)
+        is_owner_or_admin = (role in ('Business Owner', 'Admin', 'System Admin', 'System Administrator') or user.is_superuser)
         if not is_owner_or_admin:
             if role not in ('Staff', 'Branch Manager') or not user.branch or txn.branch_id != user.branch_id:
                 return Response(
